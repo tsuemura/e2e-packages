@@ -1,0 +1,43 @@
+{
+  "name": "e2e-arrange",
+  "version": "0.0.0",
+  "description": "Adds agent.arrange to the test of an e2e engine package. It behaves like agent.act.",
+  "license": "MIT",
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "publishConfig": {
+    "access": "public"
+  },
+  "scripts": {
+    "build": "node -e \"require('node:fs').rmSync('dist',{recursive:true,force:true})\" && tsc --project tsconfig.build.json",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "peerDependencies": {
+    "e2e": ">=0.26.0 <1"
+  },
+  "devDependencies": {
+    "@e2e-dev/web": "0.17.2",
+    "@types/node": "26.6.11",
+    "e2e": "0.26.1",
+    "typescript": "7.0.2",
+    "vitest": "5.1.2"
+  },
+  "keywords": [
+    "e2e",
+    "e2e-package",
+    "agent",
+    "arrange",
+    "act",
+    "testing",
+    "ai-testing"
+  ]
+}
