@@ -1,7 +1,7 @@
 {
   "name": "e2e-arrange",
   "version": "0.0.0",
-  "description": "Adds agent.arrange to e2e tests. It meets a test precondition through the UI once, records the app's state-changing HTTP requests, and replays them directly on later runs.",
+  "description": "Adds agent.arrange to e2e tests. It prepares test data through the UI once, records the app's state-changing HTTP requests, and replays them directly on later runs.",
   "license": "MIT",
   "type": "module",
   "exports": {

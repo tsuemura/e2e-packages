@@ -8,7 +8,7 @@ export const fits = (browser: Browser): ArrangeBrowser => browser;
 export const test = withArrange(base, { dir: '.e2e/arrange', mode: 'read-only' });
 
 test('arrange and act both typecheck', async ({ agent }) => {
-  await agent.arrange('log in as the demo user');
+  await agent.arrange('add a draft post');
   await agent.arrange('open the cart', { maxSteps: 5 });
   await agent.act('click Save');
   const result = await agent.arrange('seed data');

@@ -1,8 +1,14 @@
 # e2e-arrange
 
-Adds `agent.arrange(instruction, options?)` to the tests you write with [e2e](https://www.npmjs.com/package/e2e). It meets a test precondition fast: through the UI once, then straight over HTTP.
+Adds `agent.arrange(instruction, options?)` to the tests you write with [e2e](https://www.npmjs.com/package/e2e). It prepares the test data a test starts from: through the UI once, then straight over HTTP.
 
 `arrange` takes the same arguments as `agent.act` and resolves with an `ActResult`.
+
+## What it is for
+
+`arrange` is for test data: records the app creates or changes on the server, such as items in a cart, a draft post, or a changed setting. That state lives on the server, so the only way to get it again is to send the requests again, which is what a recording does.
+
+It is not for signing in. A signed-in state lives in the browser, and you get it back by restoring it, not by sending the sign-in request again. Use e2e's [sessions](https://e2e.com/docs/authentication) for that: a setup test signs in once and every test restores the saved session. Sign in that way first, then call `arrange`. Its replayed requests are sent from the page, so they carry the session's cookies.
 
 ## Install
 
@@ -64,7 +70,7 @@ One pretty-printed file per key, `<dir>/<hash>.json`, written atomically. The ke
 
 Each file holds the instruction, the origin, the end URL, the paths of the `unique()` params (`slots`), and for every recorded request its method, URL, status, body, and headers. Object key order in `params` does not change the key. A `Secret` param is part of the key by its name and purpose, and its value is never read.
 
-> **Warning: request bodies are stored as sent.** A login request body holds the password. Keep recordings out of git, for example with `.e2e/` in `.gitignore`, and do not share them.
+> **Warning: request bodies are stored as sent.** If you record a sign-in with `arrange` anyway, its request body holds the password. A body that carries any other secret is stored the same way. Keep such recordings out of git, for example with `.e2e/` in `.gitignore`, and do not share them.
 
 Headers that carry credentials or that a page cannot set are not stored: `cookie`, `authorization`, `content-length`, `host`, `connection`, `origin`, `referer`, `sec-*`, and any name containing `auth`, `token`, `key`, `secret`, `session`, `csrf`, or `xsrf`. A file with another `version` or an unexpected shape counts as a miss.
 
@@ -97,6 +103,7 @@ A value that is not wrapped in `unique()` is part of the key and is recorded as 
 - Recording ends once `act` has returned, every request still under way has been answered, and no new one has arrived for 100 ms. A request the page sends later than that is missed.
 - Requests sent before the replay failed stay applied. The UI path then runs against that state.
 - Mobile targets are not supported.
+- An API that needs an `Authorization` header or a per-request CSRF token is not replayed: those headers are not stored, so the replay fails and the UI path runs every time.
 - Only the page origin at the time of the call is recorded, and a recording is only replayed for that origin.
 
 ## API
