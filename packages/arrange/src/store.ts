@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { parsePlan, type Plan } from './plan.ts';
 
@@ -80,33 +80,10 @@ export function parseArrangeFile(value: unknown): ArrangeFile | undefined {
   }
 }
 
-/** A lock this old is from a run that crashed. */
-export const staleLockMs = 10 * 60 * 1000;
-
 /** One JSON file per key under `dir`. */
 export function arrangeStore(dir: string) {
   const fileOf = (key: string) => join(dir, `${key}.json`);
-  const lockOf = (key: string) => join(dir, `${key}.lock`);
   return {
-    /** Takes the key's lock, or returns `undefined` when another run holds it. Call the result to release it. */
-    async lock(key: string): Promise<(() => Promise<void>) | undefined> {
-      await mkdir(dir, { recursive: true });
-      for (const attempt of [0, 1]) {
-        try {
-          await writeFile(lockOf(key), '', { flag: 'wx' });
-          return () => rm(lockOf(key), { force: true });
-        } catch (error) {
-          if ((error as NodeJS.ErrnoException).code !== 'EEXIST') return undefined;
-        }
-        const age = await stat(lockOf(key)).then(
-          (info) => Date.now() - info.mtimeMs,
-          () => 0,
-        );
-        if (attempt === 1 || age < staleLockMs) return undefined;
-        await rm(lockOf(key), { force: true });
-      }
-      return undefined;
-    },
     async load(key: string): Promise<ArrangeFile | undefined> {
       let text: string;
       try {

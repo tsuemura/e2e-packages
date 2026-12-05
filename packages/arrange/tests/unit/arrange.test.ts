@@ -1,4 +1,4 @@
-import { cp, mkdtemp, readdir, utimes, writeFile } from 'node:fs/promises';
+import { cp, mkdtemp, readdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { unique, type ActResult, type Agent } from 'e2e';
@@ -115,14 +115,12 @@ async function setup(
     noBrowser?: boolean;
     noDesigner?: boolean;
     identity?: string;
-    /** Share a plan directory with another setup, as two workers do. */
-    dir?: string;
     designed?: unknown;
     textOf?: Parameters<typeof fakeBrowser>[0]['textOf'];
     send?: Parameters<typeof fakeBrowser>[0]['send'];
   } = {},
 ) {
-  const dir = options.dir ?? (await mkdtemp(join(tmpdir(), 'arrange-flow-')));
+  const dir = await mkdtemp(join(tmpdir(), 'arrange-flow-'));
   const fake = fakeBrowser({
     page: options.page ?? `${origin}/`,
     textOf: options.textOf ?? ((path, _reads) => (path.startsWith('/items/') ? 'Item 1\nAda' : '')),
@@ -284,83 +282,6 @@ describe('a design that does not hold', () => {
     await t.arrange(instruction, withName('Ada'));
 
     expect(await t.store.load(t.keyFor())).toEqual(newArrangeFile(origin, instruction, plan, 1, 'design: earlier'));
-  });
-});
-
-/** The UI run takes a moment, so the other worker is in the middle of its own. */
-const slowUiRun = (t: Awaited<ReturnType<typeof setup>>, id: number) => {
-  t.uiRunCreates('Ada', id);
-  const run = t.agent.act.getMockImplementation() as () => Promise<ActResult>;
-  t.agent.act.mockImplementation(async () => {
-    const result = await run();
-    await new Promise((resolve) => setTimeout(resolve, 30));
-    return result;
-  });
-};
-
-describe('two workers on one key', () => {
-  it('designs once: the worker that finds the key taken runs a plain act and writes nothing', async () => {
-    const first = await setup();
-    const second = await setup({ dir: first.dir });
-    slowUiRun(first, 1);
-    let recorded: boolean | undefined;
-    second.agent.act.mockImplementation(async () => {
-      recorded = second.isRouting();
-      return actResult;
-    });
-
-    await Promise.all([first.arrange(instruction, withName('Ada')), second.arrange(instruction, withName('Ada'))]);
-
-    expect(first.designer.mock.calls.length + second.designer.mock.calls.length).toBe(1);
-    expect(second.agent.act).toHaveBeenCalledTimes(1);
-    expect(recorded).toBe(false);
-    expect(second.steps).toEqual([]);
-    expect(await first.store.load(first.keyFor())).toEqual(newArrangeFile(origin, instruction, plan, 0));
-    expect((await first.files()).filter((name) => name.endsWith('.lock'))).toEqual([]);
-  });
-
-  it('releases the lock when the UI run throws', async () => {
-    const t = await setup();
-    t.agent.act.mockRejectedValue(new Error('ui failed'));
-
-    await expect(t.arrange(instruction, withName('Ada'))).rejects.toThrow('ui failed');
-
-    expect(await t.files()).toEqual([]);
-  });
-
-  it('takes over a lock older than ten minutes', async () => {
-    const t = await setup();
-    const lock = join(t.dir, `${t.keyFor()}.lock`);
-    await writeFile(lock, '');
-    const old = new Date(Date.now() - 11 * 60 * 1000);
-    await utimes(lock, old, old);
-    t.uiRunCreates('Ada', 1);
-
-    await t.arrange(instruction, withName('Ada'));
-
-    expect(await t.store.load(t.keyFor())).toEqual(newArrangeFile(origin, instruction, plan, 0));
-  });
-
-  it('keeps a fresh lock: a plain act, no design', async () => {
-    const t = await setup();
-    await writeFile(join(t.dir, `${t.keyFor()}.lock`), '');
-
-    await t.arrange(instruction, withName('Ada'));
-
-    expect(t.designer).not.toHaveBeenCalled();
-    expect(t.agent.act).toHaveBeenCalledTimes(1);
-  });
-
-  it('skips the reset write after a good replay while the key is locked', async () => {
-    const t = await setup({ send: () => ({ status: 201, text: '{"id":1}' }) });
-    const stale = newArrangeFile(origin, instruction, plan, 1, 'design: old');
-    await t.store.save(t.keyFor(), stale);
-    await writeFile(join(t.dir, `${t.keyFor()}.lock`), '');
-
-    await t.arrange(instruction, withName('Ada'));
-
-    expect(t.agent.act).not.toHaveBeenCalled();
-    expect(await t.store.load(t.keyFor())).toEqual(stale);
   });
 });
 

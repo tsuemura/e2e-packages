@@ -112,10 +112,6 @@ A plan is JSON:
 
 `{{param:<name>}}` is a `unique()` param, named by its JSON Pointer in `params` without the leading slash (`name`, `address/city`). `{{capture:<name>}}` is a value an earlier step captured from its JSON response with a JSON Pointer. In a JSON body a filled value needs no escaping. In a URL it is percent-encoded. In a string body it is percent-encoded when the content type is a form and raw otherwise. Every URL must be a path on the page's own origin; the parser rejects anything else.
 
-## Parallel workers
-
-Only one worker designs a key at a time. Before the UI run that records and designs, `arrange` creates `<dir>/<hash>.lock`, and removes it when it is done. A worker that finds the lock taken runs a plain `agent.act`: no recording, no design, no write. It does not wait, so the next run replays the plan the first worker saved. A lock older than 10 minutes is from a crashed run and is taken over. The write that resets `failures` after a good replay needs the lock too, and is skipped while another worker holds it. Do not commit `*.lock` files.
-
 ## Commit your plans
 
 Commit `.e2e/arrange/`, as you commit e2e's own recordings in `.e2e/cache/`. With `CI` set the mode is `read-only`: CI replays the committed plans and never asks the designer. A checkout without the plans has nothing to replay there, and every `arrange` is a plain `agent.act`.
