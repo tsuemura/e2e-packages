@@ -1,0 +1,22 @@
+{
+  "name": "e2e-example-reception-kiosk",
+  "private": true,
+  "version": "0.0.0",
+  "description": "A hospital reception kiosk that shows what agent.arrange from e2e-arrange is good at.",
+  "type": "module",
+  "scripts": {
+    "start": "node server.ts",
+    "typecheck": "tsc --noEmit",
+    "demo": "pnpm --filter e2e-arrange run build && node scripts/demo.ts"
+  },
+  "dependencies": {
+    "e2e-arrange": "workspace:*"
+  },
+  "devDependencies": {
+    "@e2e-dev/web": "0.17.2",
+    "@types/node": "26.6.11",
+    "ai": "7.1.1",
+    "e2e": "0.26.1",
+    "typescript": "7.0.2"
+  }
+}

@@ -144,17 +144,39 @@ importers:
         specifier: 5.1.2
         version: 5.1.2(@types/node@26.6.11)(vite@8.4.1(@types/node@26.6.11)(yaml@2.9.1))
 
+  examples/reception-kiosk:
+    dependencies:
+      e2e-arrange:
+        specifier: workspace:*
+        version: link:../../packages/arrange
+    devDependencies:
+      '@e2e-dev/web':
+        specifier: 0.17.2
+        version: 0.17.2(@e2e-dev/core@0.26.1(ai@7.1.1(zod@4.6.7)))(e2e@0.26.1(ai@7.1.1(zod@4.6.7)))
+      '@types/node':
+        specifier: 26.6.11
+        version: 26.6.11
+      ai:
+        specifier: 7.1.1
+        version: 7.1.1(zod@4.6.7)
+      e2e:
+        specifier: 0.26.1
+        version: 0.26.1(ai@7.1.1(zod@4.6.7))
+      typescript:
+        specifier: 7.0.2
+        version: 7.0.2
+
   packages/arrange:
     devDependencies:
       '@e2e-dev/web':
         specifier: 0.17.2
-        version: 0.17.2(@e2e-dev/core@0.26.1)(e2e@0.26.1)
+        version: 0.17.2(@e2e-dev/core@0.26.1(ai@7.1.1(zod@4.6.7)))(e2e@0.26.1(ai@7.1.1(zod@4.6.7)))
       '@types/node':
         specifier: 26.6.11
         version: 26.6.11
       e2e:
         specifier: 0.26.1
-        version: 0.26.1
+        version: 0.26.1(ai@7.1.1(zod@4.6.7))
       typescript:
         specifier: 7.0.2
         version: 7.0.2
@@ -164,8 +186,24 @@ importers:
 
 packages:
 
+  '@ai-sdk/gateway@4.0.163':
+    resolution: {integrity: sha512-ueAF0MX1UqYHilDIXWjnNkwJBrMu8xHU7rCFGgm7zt1r1soxYETQ8HQybl+9oVQSXNSvWKZ3RgHKJFeLOPE6Qg==}
+    engines: {node: '>=22'}
+    peerDependencies:
+      zod: ^3.25.76 || ^4.1.8
+
+  '@ai-sdk/provider-utils@5.0.88':
+    resolution: {integrity: sha512-uo+8dBXdAMFSszHEKz29N3iY8WtK5fQQytcw4DDXPAfxq8vCfmVfq7bOJiAJpRCfBTihQKWVQd2Pc/2UTuctEg==}
+    engines: {node: '>=22'}
+    peerDependencies:
+      zod: ^3.25.76 || ^4.1.8
+
   '@ai-sdk/provider@4.0.39':
     resolution: {integrity: sha512-jRvAhvW23+TeMGVCME2WGejP/TjzyDg7TplUep3t8HcEYnC2/8zqhCy9RRrjjVs1ljcygABZ8pQ21MbCRdF01w==}
+    engines: {node: '>=22'}
+
+  '@ai-sdk/provider@4.0.40':
+    resolution: {integrity: sha512-NtOF+ZFG6L1LIADoPAWy3yKMJgUOMlnB26eF/Qo9G5rMT6QkorqjJ03jX+i0t0Qm8fpC6ZkL7cInn92r6cmngA==}
     engines: {node: '>=22'}
 
   '@changesets/apply-release-plan@8.2.0':
@@ -992,6 +1030,10 @@ packages:
     cpu: [x64]
     os: [win32]
 
+  '@vercel/oidc@3.2.0':
+    resolution: {integrity: sha512-UycprH3T6n3jH0k44NHMa7pnFHGu/N05MjojYr+Mc6I7obkoLIJujSWwin1pCvdy/eOxrI/l3uDLQsmcrOb4ug==}
+    engines: {node: '>= 20'}
+
   '@vitest/expect@5.1.2':
     resolution: {integrity: sha512-wqdz8e2EW1LVMPepdPQBuGz52e25fUgrC9iAA99zuU6yk2tjPfJaFm5aIr8UgGhtyktNdi9W5RLGJRcJYKAGFA==}
 
@@ -1014,6 +1056,15 @@ packages:
 
   '@vitest/utils@5.1.2':
     resolution: {integrity: sha512-SledZ6XVTrtJlEs3ecDbuFWddjmc4QFCs1biOOaLjZGn6EHRwZuTJxgRN8KjHEb6a79XRIEdH9BtbFFXVelQKQ==}
+
+  '@workflow/serde@4.1.0':
+    resolution: {integrity: sha512-pav4F2BoirECWR7Nf1TKt+2eETcBj7jj4cBefQ8VXQCA6NPkaKeLfj/zMgi+3zYV5ZIBT4GuUiphsj0/b9hPQQ==}
+
+  ai@7.1.1:
+    resolution: {integrity: sha512-P9LEBIcPs7X8ZQLoEP2wVdOP+l3tjEVn89B91W2R3XSdSpKOXhT/+Ofe+mDOIcA/D4m8aABbmDuIOqiBtBepOA==}
+    engines: {node: '>=22'}
+    peerDependencies:
+      zod: ^3.25.76 || ^4.1.8
 
   ajv-formats@3.0.1:
     resolution: {integrity: sha512-8iUql50EUR+uUcdRQ3HDqa6EVyo3docL8g5WJ3FNcWmu62IbkGUue/pEyLBW8VGKKucTPgqeks4fIU1DA4yowQ==}
@@ -1083,6 +1134,10 @@ packages:
 
   estree-walker@3.0.3:
     resolution: {integrity: sha512-7RUKfXgSMMkzt6ZuXmqapOurLGPPfgj6l9uRZ7lRGolvk0y2yocc35LdcxKC5PQZdn2DMqioAQ2NoWcrTKmm6g==}
+
+  eventsource-parser@3.1.1:
+    resolution: {integrity: sha512-EKN1vKAMcZ8MlYMpaNuxN6R9yakzH6uajHcHVTqWJzvu5pWw9DyhbP35HH8MVBQ+dZjAfDxk+A8NiR9KWaXiyQ==}
+    engines: {node: '>=18.0.0'}
 
   expect-type@1.4.0:
     resolution: {integrity: sha512-KfYbmpRm0VbLjEvVa9yGwCi9GI34xvi7A/HXYWQO65CSD2u3MczUJSuwXKFIxlGsgBQizV9q5J9NHj4VG0n+pA==}
@@ -1444,7 +1499,26 @@ packages:
 
 snapshots:
 
+  '@ai-sdk/gateway@4.0.163(zod@4.6.7)':
+    dependencies:
+      '@ai-sdk/provider': 4.0.40
+      '@ai-sdk/provider-utils': 5.0.88(zod@4.6.7)
+      '@vercel/oidc': 3.2.0
+      zod: 4.6.7
+
+  '@ai-sdk/provider-utils@5.0.88(zod@4.6.7)':
+    dependencies:
+      '@ai-sdk/provider': 4.0.40
+      '@standard-schema/spec': 1.1.0
+      '@workflow/serde': 4.1.0
+      eventsource-parser: 3.1.1
+      zod: 4.6.7
+
   '@ai-sdk/provider@4.0.39':
+    dependencies:
+      json-schema: 0.4.0
+
+  '@ai-sdk/provider@4.0.40':
     dependencies:
       json-schema: 0.4.0
 
@@ -1566,18 +1640,20 @@ snapshots:
       fast-wrap-ansi: 0.2.2
       sisteransi: 2.0.1
 
-  '@e2e-dev/core@0.26.1':
+  '@e2e-dev/core@0.26.1(ai@7.1.1(zod@4.6.7))':
     dependencies:
       '@napi-rs/image': 1.16.0
       pixelmatch: 8.0.0
       zod: 4.6.7
+    optionalDependencies:
+      ai: 7.1.1(zod@4.6.7)
 
-  '@e2e-dev/web@0.17.2(@e2e-dev/core@0.26.1)(e2e@0.26.1)':
+  '@e2e-dev/web@0.17.2(@e2e-dev/core@0.26.1(ai@7.1.1(zod@4.6.7)))(e2e@0.26.1(ai@7.1.1(zod@4.6.7)))':
     dependencies:
-      '@e2e-dev/core': 0.26.1
+      '@e2e-dev/core': 0.26.1(ai@7.1.1(zod@4.6.7))
       playwright-core: 1.65.1
     optionalDependencies:
-      e2e: 0.26.1
+      e2e: 0.26.1(ai@7.1.1(zod@4.6.7))
 
   '@jridgewell/gen-mapping@0.3.13':
     dependencies:
@@ -1979,6 +2055,8 @@ snapshots:
   '@typescript/typescript-win32-x64@7.0.2':
     optional: true
 
+  '@vercel/oidc@3.2.0': {}
+
   '@vitest/expect@5.1.2':
     dependencies:
       '@standard-schema/spec': 1.1.0
@@ -2009,6 +2087,15 @@ snapshots:
       convert-source-map: 2.0.0
       tinyrainbow: 3.2.0
 
+  '@workflow/serde@4.1.0': {}
+
+  ai@7.1.1(zod@4.6.7):
+    dependencies:
+      '@ai-sdk/gateway': 4.0.163(zod@4.6.7)
+      '@ai-sdk/provider': 4.0.40
+      '@ai-sdk/provider-utils': 5.0.88(zod@4.6.7)
+      zod: 4.6.7
+
   ajv-formats@3.0.1(ajv@8.20.0):
     optionalDependencies:
       ajv: 8.20.0
@@ -2032,11 +2119,11 @@ snapshots:
 
   detect-libc@2.1.2: {}
 
-  e2e@0.26.1:
+  e2e@0.26.1(ai@7.1.1(zod@4.6.7)):
     dependencies:
       '@ai-sdk/provider': 4.0.39
       '@clack/prompts': 1.9.0
-      '@e2e-dev/core': 0.26.1
+      '@e2e-dev/core': 0.26.1(ai@7.1.1(zod@4.6.7))
       '@jridgewell/remapping': 2.3.5
       '@modelcontextprotocol/server': 2.4.0
       '@oxc-project/runtime': 0.161.0
@@ -2052,6 +2139,8 @@ snapshots:
       toml-eslint-parser: 1.0.3
       yaml: 2.9.1
       zod: 4.6.7
+    optionalDependencies:
+      ai: 7.1.1(zod@4.6.7)
 
   es-module-lexer@2.3.2: {}
 
@@ -2060,6 +2149,8 @@ snapshots:
   estree-walker@3.0.3:
     dependencies:
       '@types/estree': 1.0.11
+
+  eventsource-parser@3.1.1: {}
 
   expect-type@1.4.0: {}
 
