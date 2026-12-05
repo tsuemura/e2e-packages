@@ -1,5 +1,6 @@
 packages:
   - packages/*
+  - examples/*
 
 # pnpm 12 refuses versions published less than a day ago by default. Exact pins
 # already decide what we install, so the delay only blocks deliberate bumps.
