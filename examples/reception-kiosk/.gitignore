@@ -1,1 +1,2 @@
+# The demo starts from an empty plan store on every run, so its plans are not committed.
 .e2e/

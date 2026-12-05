@@ -71,7 +71,7 @@ A `Designer` is `(prompt: string) => Promise<string>`: a model call, text in and
 | `designer` | none | The model that designs plans. Without one, `arrange` is a plain `agent.act`. |
 | `identity` | the page's origin | What the app is, for the plan's key. Set it when the app is not served on the same origin every run. See [Identity](#identity). |
 | `dir` | `.e2e/arrange` | Where plans live, resolved from the working directory (the project root when you run `e2e run` there). |
-| `mode` | `read-only` when `CI` is set, else `read-write` | `read-write` replays and designs. `read-only` replays, and never designs, writes, or counts a failure. `off` always runs `agent.act`. |
+| `mode` | `read-only` when `CI` is set, else `read-write` | `read-write` replays and designs. `read-only` replays, and never designs, writes, or counts a failure; it needs the plans [committed](#commit-your-plans). `off` always runs `agent.act`. |
 
 ## What is sent to the designer
 
@@ -87,7 +87,7 @@ Sent to a third-party model, this includes anything the app showed or accepted d
 
 One pretty-printed file per key, `<dir>/<hash>.json`, written atomically. The key is the SHA-256 of the format version, the app's identity (the `identity` option, else the page origin when `arrange` is called), the instruction, and the params other than `unique()` ones. It holds no test identity, so the same precondition in two tests shares one plan. A `Secret` param is part of the key by its name and purpose.
 
-The file holds `{ version, instruction, origin, plan, failures }`. `plan` is `null` until a design passed the check, and again after a replay of it failed. A file with another `version` or an unexpected shape counts as a miss. Keep `.e2e/` out of git.
+The file holds `{ version, instruction, origin, plan, failures }`. `plan` is `null` until a design passed the check, and again after a replay of it failed. A file with another `version` or an unexpected shape counts as a miss.
 
 A plan is JSON:
 
@@ -109,6 +109,25 @@ A plan is JSON:
 ```
 
 `{{param:<name>}}` is a `unique()` param, named by its JSON Pointer in `params` without the leading slash (`name`, `address/city`). `{{capture:<name>}}` is a value an earlier step captured from its JSON response with a JSON Pointer. In a JSON body a filled value needs no escaping. In a URL it is percent-encoded. In a string body it is percent-encoded when the content type is a form and raw otherwise. Every URL must be a path on the page's own origin; the parser rejects anything else.
+
+## Commit your plans
+
+Commit `.e2e/arrange/`, as you commit e2e's own recordings in `.e2e/cache/`. With `CI` set the mode is `read-only`: CI replays the committed plans and never asks the designer. A checkout without the plans has nothing to replay there, and every `arrange` is a plain `agent.act`.
+
+```gitignore
+# e2e run output
+.e2e/results/
+.e2e/tmp/
+```
+
+Design on your machine, read the plan, and commit it. The diff is the review: a plan is a list of requests a model wrote, and CI sends them on every run.
+
+Before you commit a plan, check what it holds:
+
+- **Values typed during the UI run are literals in the plan**, unless you marked them with `unique()`. If the run typed a password or a key, the request that carried it is in the log, and the designer can copy it into the plan. This package never reads the value of a `Secret` param, so it cannot take it out. Do not commit such a plan, and prefer not to arrange steps that type secrets.
+- **A file with `"plan": null` and `"failures": 2` switches designing off** for that instruction, for everyone who checks it out. Commit it to keep an instruction on the UI path, or delete it to try again.
+
+A replay that fails on your machine rewrites its file, so it shows in `git status`. In `read-only` nothing is written.
 
 ## Identity
 
