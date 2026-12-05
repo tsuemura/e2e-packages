@@ -38,6 +38,7 @@ export interface ArrangeOptions {
   /**
    * `read-write` replays and designs, `read-only` only replays, `off` always
    * takes the UI path. Defaults to `read-only` when `CI` is set, else `read-write`.
+   * The `E2E_ARRANGE` environment variable overrides it for one run.
    */
   mode?: ArrangeMode;
 }
@@ -45,6 +46,22 @@ export interface ArrangeOptions {
 /** Adds `arrange` as a plain alias of `agent.act`, for setups with no web target. */
 export function addArrange(agent: Agent): ArrangeAgent {
   return { ...agent, arrange: (instruction, options) => agent.act(instruction, options) };
+}
+
+const modes: readonly ArrangeMode[] = ['read-write', 'read-only', 'off'];
+
+/**
+ * `E2E_ARRANGE` overrides the `mode` option for one run. Why an own variable:
+ * a package cannot see e2e's `cache` config or `--no-cache`, so those do not
+ * reach `arrange`.
+ */
+function modeFromEnv(): ArrangeMode | undefined {
+  const value = process.env.E2E_ARRANGE;
+  if (value === undefined || value === '') return undefined;
+  if (!modes.includes(value as ArrangeMode)) {
+    throw new Error(`E2E_ARRANGE must be one of ${modes.join(', ')}, got ${JSON.stringify(value)}`);
+  }
+  return value as ArrangeMode;
 }
 
 type Step = <T>(title: string, body: () => T | Promise<T>) => Promise<T>;
@@ -72,7 +89,7 @@ export function createArrange(deps: {
 }): Arrange {
   const { agent, browser, step } = deps;
   const designer = deps.options?.designer;
-  const mode = deps.options?.mode ?? (process.env.CI ? 'read-only' : 'read-write');
+  const mode = modeFromEnv() ?? deps.options?.mode ?? (process.env.CI ? 'read-only' : 'read-write');
   const store = arrangeStore(resolve(process.cwd(), deps.options?.dir ?? '.e2e/arrange'));
 
   return async (instruction, options) => {

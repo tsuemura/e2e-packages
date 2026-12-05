@@ -483,6 +483,31 @@ const seeded = (t: Awaited<ReturnType<typeof setup>>) =>
   t.store.save(t.keyFor(), newArrangeFile(origin, instruction, plan, 0));
 
 describe('modes and passthrough', () => {
+  it('E2E_ARRANGE overrides the mode option for one run', async () => {
+    vi.stubEnv('E2E_ARRANGE', 'off');
+    try {
+      const t = await setup({ mode: 'read-write' });
+      await seeded(t);
+
+      await t.arrange(instruction, withName('Ada'));
+
+      expect(t.sent).toEqual([]);
+      expect(t.designer).not.toHaveBeenCalled();
+      expect(t.agent.act).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it('refuses an E2E_ARRANGE that is not a mode', async () => {
+    vi.stubEnv('E2E_ARRANGE', 'no');
+    try {
+      await expect(setup()).rejects.toThrow('E2E_ARRANGE must be one of read-write, read-only, off, got "no"');
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   it('read-only replays but never designs or writes', async () => {
     const t = await setup({ mode: 'read-only', send: () => ({ status: 201, text: '{"id":1}' }) });
     await seeded(t);

@@ -75,6 +75,13 @@ A `Designer` is `(prompt: string) => Promise<string>`: a model call, text in and
 | `dir` | `.e2e/arrange` | Where plans live, resolved from the working directory (the project root when you run `e2e run` there). |
 | `mode` | `read-only` when `CI` is set, else `read-write` | `read-write` replays and designs. `read-only` replays, and never designs, writes, or counts a failure; it needs the plans [committed](#commit-your-plans). `off` always runs `agent.act`. |
 
+The mode names and the CI default are the same as e2e's `cache` option, but the two are separate settings. e2e's `cache: 'off'` and `--no-cache` do not reach `arrange`: a package cannot read them. To change the mode for one run, set `E2E_ARRANGE`, which wins over the `mode` option:
+
+```sh
+E2E_ARRANGE=off e2e run --no-cache   # every arrange and act goes through the UI
+E2E_ARRANGE=read-only e2e run        # replay plans, design nothing, write nothing
+```
+
 ## What is sent to the designer
 
 The prompt holds:

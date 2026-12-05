@@ -127,4 +127,12 @@ ARRANGE_E2E_NAME="Gadget theta" ARRANGE_E2E_DESIGN=good.json $e2e run arrange.e2
 [ "$(designed)" = 0 ] || fail "designer should not have been asked"
 [ "$(cat .e2e/tmp/bodies.log)" = '201 {"name":"Gadget theta"}' ] || fail "replay should have sent name theta, saw: $(cat .e2e/tmp/bodies.log)"
 
+echo "== run 9: E2E_ARRANGE=off skips the plan for one run and leaves it in place"
+clear_logs
+before=$(cat "$planfile")
+E2E_ARRANGE=off ARRANGE_E2E_NAME="Gadget iota" ARRANGE_E2E_DESIGN=good.json $e2e run arrange.e2e.ts
+ui_ran || fail "stub should have run"
+[ "$(designed)" = 0 ] || fail "designer should not have been asked"
+[ "$(cat "$planfile")" = "$before" ] || fail "the plan file should be untouched"
+
 echo "e2e ok"
