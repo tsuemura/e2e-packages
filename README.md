@@ -1,33 +1,33 @@
 # e2e-packages
 
-[e2e](https://www.npmjs.com/package/e2e) のコミュニティパッケージ（reporter、tool、engine）を開発・公開するための pnpm モノレポです。パッケージは `packages/` 以下に置き、npm では `e2e-<name>` として公開します。
+A pnpm monorepo for developing and publishing community packages (reporters, tools, and engines) for [e2e](https://www.npmjs.com/package/e2e). Packages live under `packages/` and are published to npm as `e2e-<name>`.
 
-## 新しいパッケージを作る
+## Create a package
 
 ```sh
 pnpm new <name>
 pnpm install
 ```
 
-`templates/package/` を `packages/<name>/` にコピーし、npm 名を `e2e-<name>` にします。`<name>` は小文字の英数字とハイフンのみで、`e2e-` で始められません。
+This copies `templates/package/` to `packages/<name>/` and sets the npm name to `e2e-<name>`. `<name>` may contain only lowercase letters, digits, and hyphens, and must not start with `e2e-`.
 
-## チェック
+## Check
 
 ```sh
 pnpm check
 ```
 
-lint、typecheck、build、test を順に実行します。CI も同じコマンドを実行します。
+Runs lint, typecheck, build, and test in that order. CI runs the same command.
 
-## changeset とリリース
+## Changesets and releases
 
-変更したパッケージごとに changeset を追加します。
+Add a changeset for each package you change.
 
 ```sh
 pnpm changeset
 ```
 
-リリース時は、バージョンを上げてコミットし、公開します。
+To release, bump the versions, commit, and publish.
 
 ```sh
 pnpm version-packages
