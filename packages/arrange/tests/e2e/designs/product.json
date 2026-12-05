@@ -1,0 +1,14 @@
+{
+  "steps": [
+    {
+      "method": "POST",
+      "url": "/api/items",
+      "headers": { "content-type": "application/json" },
+      "body": { "name": "{{param:name}}" },
+      "expectStatus": 201,
+      "capture": { "id": "/id" }
+    }
+  ],
+  "open": "/items/{{capture:id}}",
+  "goal": { "url": "/items/{{capture:id}}", "texts": ["Product {{capture:id}}", "{{param:name}}"] }
+}

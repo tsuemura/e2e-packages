@@ -1,6 +1,8 @@
 #!/bin/sh
-# Runs the real `e2e run` CLI against a stub executor that clicks
-# the page (typing the `name` param when there is one), and checks which runs the stub took part in and what the server saw.
+# Runs the real `e2e run` CLI against a stub executor that clicks the page
+# (typing the `name` param) and a stub designer that answers with a canned plan
+# from designs/. It checks which runs the stub executor and the designer took
+# part in, what the server saw, and what the plan file holds.
 set -eu
 export E2E_TELEMETRY_DISABLED=1
 cd "$(dirname "$0")"
@@ -14,55 +16,81 @@ until [ -s .e2e/tmp/port ]; do sleep 0.1; done
 port=$(cat .e2e/tmp/port)
 export ARRANGE_E2E_PORT=$port
 
-# Starts the next run from a clean server and clean logs; the recording store stays.
+# Starts the next run from a clean server and clean logs; the plan store stays.
 reset() {
-  curl -fsS -X POST "http://127.0.0.1:$port/__reset?postStatus=${1:-201}"
+  curl -fsS -X POST "http://127.0.0.1:$port/__reset${1:-}"
   clear_logs
 }
 clear_logs() {
-  rm -f .e2e/tmp/received.log .e2e/tmp/bodies.log
+  rm -f .e2e/tmp/received.log .e2e/tmp/bodies.log .e2e/tmp/designer.log .e2e/tmp/prompt.txt
   : > .e2e/tmp/server.log
 }
 posts() { grep -c '^POST /api/items$' .e2e/tmp/server.log || true; }
+designed() { if [ -f .e2e/tmp/designer.log ]; then wc -l < .e2e/tmp/designer.log | tr -d ' '; else echo 0; fi; }
+ui_ran() { [ -f .e2e/tmp/received.log ] && [ "$(cat .e2e/tmp/received.log)" = "act: add an item named {name}" ]; }
+plan_file() {
+  set -- .e2e/arrange/*.json
+  [ "$#" = 1 ] && [ -f "$1" ] || fail "expected exactly one plan file"
+  planfile=$1
+}
 fail() { echo "FAIL: $1" >&2; exit 1; }
 
-echo "== run 1: empty store, the UI path records"
+echo "== run 1: empty store, the UI path runs and the designer's plan is saved"
 reset
-$e2e run arrange.e2e.ts
-[ "$(cat .e2e/tmp/received.log)" = "act: add one item" ] || fail "stub should have run once"
+ARRANGE_E2E_NAME="Gadget alpha" ARRANGE_E2E_DESIGN=good.json $e2e run arrange.e2e.ts
+ui_ran || fail "stub should have run once"
 [ "$(posts)" = 1 ] || fail "server should have received one POST"
-set -- .e2e/arrange/*.json
-[ "$#" = 1 ] && [ -f "$1" ] || fail "expected exactly one recording"
-grep -q '"content-type"' "$1" || fail "recording lost its content-type header"
-if grep -qiE '"(cookie|authorization)"' "$1"; then fail "recording holds a credential header"; fi
+[ "$(designed)" = 1 ] || fail "designer should have been asked once"
+grep -q '/api/items' .e2e/tmp/prompt.txt || fail "the prompt should hold the POST"
+grep -q 'Gadget alpha' .e2e/tmp/prompt.txt || fail "the prompt should hold the name"
+grep -qF '"responseBody": "{\"id\":1}"' .e2e/tmp/prompt.txt || fail "the prompt should hold the answer with the server-issued id"
+grep -q '"url": "/open/1"' .e2e/tmp/prompt.txt || fail "the prompt should hold the page navigation that redirected"
+grep -q '"status": 302' .e2e/tmp/prompt.txt || fail "the prompt should hold the redirect"
+if grep -q 'sid=secret' .e2e/tmp/prompt.txt; then fail "the prompt holds a cookie"; fi
+plan_file
+grep -q '"failures": 0' "$planfile" || fail "failures should be 0"
+grep -q '{{capture:id}}' "$planfile" || fail "the file should hold the plan"
+if grep -q 'alpha' "$planfile"; then fail "the file should not hold name alpha"; fi
 
-echo "== run 2: recording kept, replayed without the stub"
-reset
-$e2e run arrange.e2e.ts
+echo "== run 2: plan kept, a different name on the same server, replayed with no UI action and no designer"
+clear_logs
+ARRANGE_E2E_NAME="Gadget beta" ARRANGE_E2E_DESIGN=good.json $e2e run arrange.e2e.ts
 [ ! -e .e2e/tmp/received.log ] || fail "stub should not have run"
+[ "$(designed)" = 0 ] || fail "designer should not have been asked"
 [ "$(posts)" = 1 ] || fail "server should have received one POST from the replay"
+[ "$(cat .e2e/tmp/bodies.log)" = '201 {"name":"Gadget beta"}' ] || fail "replay should have sent name beta and got 201, saw: $(cat .e2e/tmp/bodies.log)"
 
-echo "== run 3: server answers 202 instead of recorded 201, replay fails and the UI path takes over"
-reset 202
-$e2e run arrange.e2e.ts
-[ "$(cat .e2e/tmp/received.log)" = "act: add one item" ] || fail "stub should have run again"
+echo "== run 3: the goal fails (the item page says Product now), the UI takes over and the designer redesigns"
+reset '?label=Product'
+ARRANGE_E2E_NAME="Gadget gamma" ARRANGE_E2E_DESIGN=product.json $e2e run arrange.e2e.ts
+ui_ran || fail "stub should have run"
 [ "$(posts)" = 2 ] || fail "server should have received the replayed POST and the UI POST"
-grep -q '"status": 202' "$1" || fail "recording should have been replaced"
+[ "$(designed)" = 1 ] || fail "designer should have been asked once"
+plan_file
+grep -q 'Product {{capture:id}}' "$planfile" || fail "the plan should have been replaced"
+grep -q '"failures": 0' "$planfile" || fail "failures should be 0 again"
 
-echo "== unique param: run A records with name A, run B replays with name B on the same server"
+echo "== run 4: a design that contradicts the run is not saved"
 rm -rf .e2e/arrange
 reset
-ARRANGE_E2E_NAME="Gadget alpha" $e2e run unique.e2e.ts
-[ "$(cat .e2e/tmp/received.log)" = "act: add an item named {name}" ] || fail "stub should have run once for name A"
-set -- .e2e/arrange/*.json
-[ "$#" = 1 ] && [ -f "$1" ] || fail "expected exactly one recording"
-grep -q '{{param:/name' "$1" || fail "recording should hold a placeholder"
-if grep -q 'alpha' "$1"; then fail "recording should not hold name A"; fi
+ARRANGE_E2E_NAME="Gadget delta" ARRANGE_E2E_DESIGN=inconsistent.json $e2e run arrange.e2e.ts
+ui_ran || fail "stub should have run"
+[ "$(designed)" = 1 ] || fail "designer should have been asked once"
+plan_file
+grep -q '"plan": null' "$planfile" || fail "no plan should be saved"
+grep -q '"failures": 1' "$planfile" || fail "failures should be 1"
 
-clear_logs
-ARRANGE_E2E_NAME="Gadget beta" $e2e run unique.e2e.ts
-[ ! -e .e2e/tmp/received.log ] || fail "stub should not have run for name B"
-[ "$(posts)" = 1 ] || fail "server should have received one POST from the replay"
-[ "$(cat .e2e/tmp/bodies.log)" = '201 {"name":"Gadget beta"}' ] || fail "replay should have sent name B and got 201, saw: $(cat .e2e/tmp/bodies.log)"
+echo "== run 5: a second failure gives up"
+reset
+ARRANGE_E2E_NAME="Gadget epsilon" ARRANGE_E2E_DESIGN=inconsistent.json $e2e run arrange.e2e.ts
+[ "$(designed)" = 1 ] || fail "designer should have been asked once more"
+grep -q '"failures": 2' "$planfile" || fail "failures should be 2"
+
+echo "== run 6: no more designing for this key; arrange is a plain act"
+reset
+ARRANGE_E2E_NAME="Gadget zeta" ARRANGE_E2E_DESIGN=good.json $e2e run arrange.e2e.ts
+ui_ran || fail "stub should have run"
+[ "$(designed)" = 0 ] || fail "designer should not have been asked"
+grep -q '"plan": null' "$planfile" || fail "the file should keep no plan"
 
 echo "e2e ok"

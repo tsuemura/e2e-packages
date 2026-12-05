@@ -1,8 +1,11 @@
-import { expect } from 'e2e';
+import { expect, unique } from 'e2e';
 import { test } from './fixtures.ts';
 
-test('arrange meets the precondition', async ({ agent, app, screen }) => {
+// run.sh gives each run its own name, as a timestamp would.
+const name = process.env.ARRANGE_E2E_NAME ?? 'Gadget';
+
+test("arrange adds an item and ends on its page", async ({ agent, app, screen }) => {
   await app.open('/');
-  await agent.arrange('add one item');
-  await expect(screen.getByText('Widget 1')).toBeVisible();
+  await agent.arrange('add an item named {name}', { params: { name: unique(name) } });
+  await expect(screen.getByText(name)).toBeVisible();
 });
