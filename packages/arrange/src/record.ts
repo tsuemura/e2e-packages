@@ -1,6 +1,8 @@
 import type { ArrangeBrowser, InterceptedRoute } from './browser.ts';
 import { recordableHeaders, type RecordedRequest } from './recording.ts';
 
+/** How long no new request must arrive after the last answer before recording stops. */
+const quietMs = 100;
 const readOnlyMethods = new Set(['GET', 'HEAD', 'OPTIONS']);
 // The body arrives decoded and its length changes, so these would corrupt the answer.
 const stale = new Set(['content-encoding', 'content-length', 'transfer-encoding']);
@@ -56,6 +58,16 @@ export async function startRecording(browser: ArrangeBrowser, origin: string): P
 
   return {
     async stop() {
+      // Why not unroute at once: `act` can return while a request is still
+      // being fetched, and unrouting under it makes the browser send it a
+      // second time. Its answer may also start another request, so wait
+      // until none has arrived for a short while.
+      let seen = -1;
+      while (seen < inFlight.length) {
+        seen = inFlight.length;
+        await Promise.allSettled(inFlight);
+        if (seen > 0) await new Promise((resolve) => setTimeout(resolve, quietMs));
+      }
       await browser.unroute(pattern);
       await Promise.allSettled(inFlight);
       return slots.filter((slot) => slot !== undefined);

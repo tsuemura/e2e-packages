@@ -53,8 +53,12 @@ const server = createServer((request, response) => {
       if (!duplicate) items.push(name ?? `Widget ${items.length + 1}`);
       const status = duplicate ? 409 : postStatus;
       appendFileSync(bodyLog, `${status} ${body}\n`);
-      response.writeHead(status, { 'content-type': 'application/json' });
-      response.end('{}');
+      // Answers late on purpose: the stub executor returns right after its
+      // click, so the recorder has to wait for a request still under way.
+      setTimeout(() => {
+        response.writeHead(status, { 'content-type': 'application/json' });
+        response.end('{}');
+      }, 300);
     });
   } else if (route === 'POST /__reset') {
     items = [];

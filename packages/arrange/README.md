@@ -94,6 +94,7 @@ A value that is not wrapped in `unique()` is part of the key and is recorded as 
 
 - A replay fails and falls back to the UI when a later request needs a value from an earlier response (a created id, a CSRF token), because requests are sent as recorded.
 - Binary bodies are not supported. Bodies are not redacted.
+- Recording ends once `act` has returned, every request still under way has been answered, and no new one has arrived for 100 ms. A request the page sends later than that is missed.
 - Requests sent before the replay failed stay applied. The UI path then runs against that state.
 - Mobile targets are not supported.
 - Only the page origin at the time of the call is recorded, and a recording is only replayed for that origin.
