@@ -45,3 +45,5 @@ The other agent methods (`act`, `assert`, `waitFor`, `extract`) are unchanged.
 
 - `withArrange(test)` returns `test` with an `agent` fixture typed as `Agent & { arrange: Agent['act'] }`.
 - `ArrangeAgent` is that agent type.
+- `addArrange(agent)` returns that agent from a plain `Agent`. Use it when you override the `agent` fixture yourself.
+- `Arrange` is the type of the `arrange` method, the same as `Agent['act']`.
