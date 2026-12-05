@@ -221,6 +221,12 @@ describe('arrange without a plan', () => {
   });
 });
 
+/** The saved file, with `lastFailure` split off so a test can match the reason loosely. */
+async function loaded(t: Awaited<ReturnType<typeof setup>>, name = 'Ada') {
+  const { lastFailure, ...file } = (await t.store.load(t.keyFor(name)))!;
+  return { file, lastFailure };
+}
+
 describe('a design that does not hold', () => {
   const inconsistent = { ...plan, steps: [{ ...plan.steps[0]!, expectStatus: 200 }] };
 
@@ -230,7 +236,9 @@ describe('a design that does not hold', () => {
 
     await expect(t.arrange(instruction, withName('Ada'))).resolves.toBe(actResult);
 
-    expect(await t.store.load(t.keyFor())).toEqual(newArrangeFile(origin, instruction, null, 1));
+    const { file, lastFailure } = await loaded(t);
+    expect(file).toEqual(newArrangeFile(origin, instruction, null, 1));
+    expect(lastFailure).toBe('design: step 1 expects status 200, the run saw 201');
   });
 
   it.each([
@@ -244,7 +252,9 @@ describe('a design that does not hold', () => {
 
     await expect(t.arrange(instruction, withName('Ada'))).resolves.toBe(actResult);
 
-    expect(await t.store.load(t.keyFor())).toEqual(newArrangeFile(origin, instruction, null, 1));
+    const { file, lastFailure } = await loaded(t);
+    expect(file).toEqual(newArrangeFile(origin, instruction, null, 1));
+    expect(lastFailure).toMatch(/^design: /);
   });
 
   it('gives up after two failures: the third call is a plain act', async () => {
@@ -261,17 +271,17 @@ describe('a design that does not hold', () => {
     expect(t.designer).toHaveBeenCalledTimes(2);
     expect(t.agent.act).toHaveBeenCalledTimes(1);
     expect(t.isRouting()).toBe(false);
-    expect(await t.store.load(t.keyFor())).toEqual(newArrangeFile(origin, instruction, null, 2));
+    expect((await loaded(t)).file).toEqual(newArrangeFile(origin, instruction, null, 2));
   });
 
-  it('starts over when a design finally holds', async () => {
+  it('keeps the count when a design holds: only a replay that reaches its goal clears it', async () => {
     const t = await setup();
-    await t.store.save(t.keyFor(), newArrangeFile(origin, instruction, null, 1));
+    await t.store.save(t.keyFor(), newArrangeFile(origin, instruction, null, 1, 'design: earlier'));
     t.uiRunCreates('Ada', 1);
 
     await t.arrange(instruction, withName('Ada'));
 
-    expect(await t.store.load(t.keyFor())).toEqual(newArrangeFile(origin, instruction, plan, 0));
+    expect(await t.store.load(t.keyFor())).toEqual(newArrangeFile(origin, instruction, plan, 1, 'design: earlier'));
   });
 });
 
@@ -347,13 +357,15 @@ describe('arrange with a cached plan', () => {
     expect(t.designer).toHaveBeenCalledTimes(1);
   });
 
-  it('replaces the failed plan with the redesigned one and starts counting again', async () => {
+  it('replaces the failed plan with the redesigned one, keeping the count and the reason', async () => {
     const t = await withPlan({ send: () => ({ status: 500, text: '{}' }) });
     t.uiRunCreates('Grace', 6);
 
     await t.arrange(instruction, withName('Grace'));
 
-    expect(await t.store.load(t.keyFor('Grace'))).toEqual(newArrangeFile(origin, instruction, plan, 0));
+    expect(await t.store.load(t.keyFor('Grace'))).toEqual(
+      newArrangeFile(origin, instruction, plan, 1, 'replay: step 1 answered 500, expected 201'),
+    );
   });
 
   it('counts the failed replay and, when the redesign fails too, gives up with no plan', async () => {
@@ -362,11 +374,79 @@ describe('arrange with a cached plan', () => {
 
     await t.arrange(instruction, withName('Grace'));
 
-    expect(await t.store.load(t.keyFor('Grace'))).toEqual(newArrangeFile(origin, instruction, null, 2));
+    expect(await t.store.load(t.keyFor('Grace'))).toEqual(
+      newArrangeFile(origin, instruction, null, 2, 'design: model offline'),
+    );
     t.agent.act.mockClear();
     await t.arrange(instruction, withName('Grace'));
     expect(t.designer).toHaveBeenCalledTimes(1);
     expect(t.agent.act).toHaveBeenCalledTimes(1);
+  });
+
+  it('writes nothing before the UI run, and keeps the plan when act throws', async () => {
+    const t = await withPlan({ send: () => ({ status: 409, text: '{}' }) });
+    const failure = new Error('ui failed');
+    t.agent.act.mockImplementation(async () => {
+      expect(await t.store.load(t.keyFor('Grace'))).toEqual(newArrangeFile(origin, instruction, plan, 0));
+      throw failure;
+    });
+
+    await expect(t.arrange(instruction, withName('Grace'))).rejects.toBe(failure);
+
+    expect(await t.store.load(t.keyFor('Grace'))).toEqual(newArrangeFile(origin, instruction, plan, 0));
+  });
+
+  it('keeps counting when a design passes but its plan never reaches the goal, and gives up at two', async () => {
+    // The replay opens item 5, which never shows the goal; the UI run makes item 6, which does.
+    const t = await withPlan({ textOf: (path) => (path === '/items/6' ? 'Item 6\nGrace' : 'Something else') });
+    t.uiRunCreates('Grace', 6);
+
+    await t.arrange(instruction, withName('Grace'));
+    expect((await loaded(t, 'Grace')).file).toEqual(newArrangeFile(origin, instruction, plan, 1));
+
+    t.agent.act.mockResolvedValue(actResult);
+    await t.arrange(instruction, withName('Grace'));
+    const { file, lastFailure } = await loaded(t, 'Grace');
+    expect(file).toEqual(newArrangeFile(origin, instruction, null, 2));
+    expect(lastFailure).toMatch(/^replay: /);
+    expect(t.designer).toHaveBeenCalledTimes(1);
+  });
+
+  it('saves no plan without a designer once the replay failed, after act succeeded', async () => {
+    const t = await withPlan({ send: () => ({ status: 500, text: '{}' }), noDesigner: true });
+
+    await t.arrange(instruction, withName('Grace'));
+
+    expect(await t.store.load(t.keyFor('Grace'))).toEqual(
+      newArrangeFile(origin, instruction, null, 1, 'replay: step 1 answered 500, expected 201'),
+    );
+  });
+
+  it('cuts a long reason', async () => {
+    const t = await withPlan({ send: () => ({ status: 500, text: '{}' }) });
+    t.designer.mockRejectedValue(new Error('x'.repeat(1000)));
+
+    await t.arrange(instruction, withName('Grace'));
+
+    expect((await t.store.load(t.keyFor('Grace')))?.lastFailure?.length).toBeLessThan(320);
+  });
+
+  it('clears the count and the reason once a replay reaches its goal', async () => {
+    const t = await withPlan();
+    await t.store.save(t.keyFor('Grace'), newArrangeFile(origin, instruction, plan, 1, 'design: old'));
+
+    await t.arrange(instruction, withName('Grace'));
+
+    expect(await t.store.load(t.keyFor('Grace'))).toEqual(newArrangeFile(origin, instruction, plan, 0));
+  });
+
+  it('read-only does not clear the count after a good replay', async () => {
+    const t = await withPlan({ mode: 'read-only' });
+    await t.store.save(t.keyFor('Grace'), newArrangeFile(origin, instruction, plan, 1, 'design: old'));
+
+    await t.arrange(instruction, withName('Grace'));
+
+    expect(await t.store.load(t.keyFor('Grace'))).toEqual(newArrangeFile(origin, instruction, plan, 1, 'design: old'));
   });
 
   it('does not use a plan made for another origin', async () => {

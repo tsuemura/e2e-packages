@@ -6,7 +6,8 @@ import { designPlan, type Designer } from './design.ts';
 import { paramValues, parseParams } from './params.ts';
 import { startRecording, type Exchange } from './record.ts';
 import { readPageState, replayPlan } from './replay.ts';
-import { arrangeKey, arrangeStore, maxFailures, newArrangeFile, type ArrangeFile } from './store.ts';
+import type { Plan } from './plan.ts';
+import { arrangeKey, arrangeStore, maxFailures, newArrangeFile } from './store.ts';
 
 export type { Designer } from './design.ts';
 export type { Plan, PlanStep } from './plan.ts';
@@ -83,20 +84,33 @@ export function createArrange(deps: {
     const { keyInput, slots } = parseParams(options?.params);
     const params = paramValues(slots);
     const key = arrangeKey(deps.options?.identity ?? origin, instruction, keyInput);
-    let file = (await store.load(key)) ?? newArrangeFile(origin, instruction, null, 0);
+    const file = (await store.load(key)) ?? newArrangeFile(origin, instruction, null, 0);
 
     const { plan } = file;
+    let { failures, lastFailure } = file;
     if (plan) {
       const replayed = await step(`arrange (network replay): ${instruction}`, () =>
         replayPlan(browser, origin, plan, params, deps.goalWaitMs),
       );
-      if (replayed.ok) return replayed.result;
+      if (replayed.ok) {
+        // Reaching the goal is the only proof of a plan, so only here does the count go back to 0.
+        if (mode === 'read-write' && (failures > 0 || lastFailure)) {
+          await store.save(key, newArrangeFile(origin, instruction, plan, 0)).catch(() => {});
+        }
+        return replayed.result;
+      }
       // The replay may have moved the page; the UI path starts where this call did.
       await browser.goto(startUrl).catch(() => {});
-      file = newArrangeFile(origin, instruction, null, file.failures + 1);
-      if (mode === 'read-write') await store.save(key, file);
+      // Nothing is written yet: if the UI run fails too, the plan stays for the next run.
+      failures += 1;
+      lastFailure = `replay: ${replayed.reason}`;
     }
-    if (!designer || mode !== 'read-write' || file.failures >= maxFailures) return agent.act(instruction, options);
+    if (mode !== 'read-write') return agent.act(instruction, options);
+    if (!designer || failures >= maxFailures) {
+      const result = await agent.act(instruction, options);
+      if (plan) await store.save(key, newArrangeFile(origin, instruction, null, failures, lastFailure)).catch(() => {});
+      return result;
+    }
 
     const recorder = await startRecording(browser, origin);
     let result: Awaited<ReturnType<Arrange>>;
@@ -109,23 +123,29 @@ export function createArrange(deps: {
     const exchanges = await recorder.stop();
     // The UI run already met the precondition, so nothing below may fail the test.
     const designed = await step(`arrange (design plan): ${instruction}`, () =>
-      designFile({ browser, designer, file, instruction, params, startUrl, exchanges }),
+      designFile({ browser, designer, instruction, params, startUrl, exchanges }),
     );
-    await store.save(key, designed).catch(() => {});
+    const saved =
+      'plan' in designed
+        ? newArrangeFile(origin, instruction, designed.plan, failures, lastFailure)
+        : newArrangeFile(origin, instruction, null, failures + 1, designed.reason);
+    await store.save(key, saved).catch(() => {});
     return result;
   };
 }
 
+/** A passed design, or why it failed. */
+type Designed = { plan: Plan } | { reason: string };
+
 async function designFile(input: {
   browser: ArrangeBrowser;
   designer: Designer;
-  file: ArrangeFile;
   instruction: string;
   params: Readonly<Record<string, string>>;
   startUrl: string;
   exchanges: readonly Exchange[];
-}): Promise<ArrangeFile> {
-  const { browser, designer, file, instruction, params, startUrl, exchanges } = input;
+}): Promise<Designed> {
+  const { browser, designer, instruction, params, startUrl, exchanges } = input;
   try {
     const end = await readPageState(browser);
     const { pathname, search } = new URL(startUrl);
@@ -137,11 +157,12 @@ async function designFile(input: {
       end,
     });
     // Why before saving: a wrong design costs a failed replay later, and the run it came from can tell now.
-    if (!inconsistencyWithRun(plan, params, exchanges, end)) return newArrangeFile(file.origin, instruction, plan, 0);
-  } catch {
+    const reason = inconsistencyWithRun(plan, params, exchanges, end);
+    return reason === undefined ? { plan } : { reason: `design: ${reason}` };
+  } catch (error) {
     // A designer that throws or answers rubbish is a failed design, not a failed test.
+    return { reason: `design: ${error instanceof Error ? error.message : String(error)}` };
   }
-  return newArrangeFile(file.origin, instruction, null, file.failures + 1);
 }
 
 /**

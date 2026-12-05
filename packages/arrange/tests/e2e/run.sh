@@ -73,7 +73,16 @@ ui_ran || fail "stub should have run"
 [ "$(designed)" = 1 ] || fail "designer should have been asked once"
 plan_file
 grep -q 'Product {{capture:id}}' "$planfile" || fail "the plan should have been replaced"
-grep -q '"failures": 0' "$planfile" || fail "failures should be 0 again"
+grep -q '"failures": 1' "$planfile" || fail "a passing design keeps the count, so failures should be 1"
+grep -q '"lastFailure": "replay: ' "$planfile" || fail "the file should say why the replay failed"
+
+echo "== run 3b: the new plan reaches its goal, which clears the count and the reason"
+reset '?label=Product'
+ARRANGE_E2E_NAME="Gadget gamma two" ARRANGE_E2E_DESIGN=product.json $e2e run arrange.e2e.ts
+[ ! -e .e2e/tmp/received.log ] || fail "stub should not have run"
+[ "$(designed)" = 0 ] || fail "designer should not have been asked"
+grep -q '"failures": 0' "$planfile" || fail "failures should be 0 after a replay reached its goal"
+if grep -q 'lastFailure' "$planfile"; then fail "lastFailure should be gone"; fi
 
 echo "== run 4: a design that contradicts the run is not saved"
 rm -rf .e2e/arrange
@@ -84,6 +93,7 @@ ui_ran || fail "stub should have run"
 plan_file
 grep -q '"plan": null' "$planfile" || fail "no plan should be saved"
 grep -q '"failures": 1' "$planfile" || fail "failures should be 1"
+grep -q '"lastFailure": "design: ' "$planfile" || fail "the file should say why the design failed"
 
 echo "== run 5: a second failure gives up"
 reset

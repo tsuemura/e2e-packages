@@ -11,6 +11,8 @@ export type ArrangeFile = {
   /** `null` until a design passed the check, and again once a replay of it failed. */
   plan: Plan | null;
   failures: number;
+  /** Why the last replay or design failed, cut short. Absent once a replay reaches its goal. */
+  lastFailure?: string;
 };
 
 const version = 3;
@@ -41,8 +43,22 @@ export function arrangeKey(app: string, instruction: string, keyInput: unknown):
   return createHash('sha256').update(input).digest('hex');
 }
 
-export function newArrangeFile(origin: string, instruction: string, plan: Plan | null, failures: number): ArrangeFile {
-  return { version, instruction, origin, plan, failures };
+const maxReasonLength = 300;
+
+/** A reason as `lastFailure` stores it: one line of at most about 300 characters. */
+export function cutReason(reason: string): string {
+  const line = reason.replace(/\s+/g, ' ').trim();
+  return line.length > maxReasonLength ? `${line.slice(0, maxReasonLength)}...` : line;
+}
+
+export function newArrangeFile(
+  origin: string,
+  instruction: string,
+  plan: Plan | null,
+  failures: number,
+  lastFailure?: string,
+): ArrangeFile {
+  return { version, instruction, origin, plan, failures, ...(lastFailure && { lastFailure: cutReason(lastFailure) }) };
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -52,12 +68,13 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 /** The one place a file's content becomes an `ArrangeFile`; anything unexpected is a miss. */
 export function parseArrangeFile(value: unknown): ArrangeFile | undefined {
   if (!isRecord(value) || value.version !== version) return undefined;
-  const { instruction, origin, plan, failures } = value;
+  const { instruction, origin, plan, failures, lastFailure } = value;
+  const reason = typeof lastFailure === 'string' ? lastFailure : undefined;
   if (typeof instruction !== 'string' || typeof origin !== 'string') return undefined;
   if (typeof failures !== 'number' || !Number.isInteger(failures) || failures < 0) return undefined;
-  if (plan === null) return newArrangeFile(origin, instruction, null, failures);
+  if (plan === null) return newArrangeFile(origin, instruction, null, failures, reason);
   try {
-    return newArrangeFile(origin, instruction, parsePlan(plan), failures);
+    return newArrangeFile(origin, instruction, parsePlan(plan), failures, reason);
   } catch {
     return undefined;
   }

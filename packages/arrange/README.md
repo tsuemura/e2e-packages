@@ -24,9 +24,11 @@ It needs `e2e` `>=0.26.0 <1` and a web target (`@e2e-dev/web`) in your config. T
 2. **The design.** A model, the *designer*, reads that log and designs a *plan*: the smallest sequence of HTTP requests that leaves the server in the same state, the page to open afterwards, and a *goal* (the page's path and some texts it must show). Server-issued values, such as the id in `/ticket/1`, are captured from a response and used in later requests and in the page to open. Values you mark with `unique()` are placeholders. The plan is cached.
 3. **The check.** Before the plan is saved, it is checked against the run it came from, without a model: each step must match a recorded request with the same method, path, and status, its captures must resolve from the recorded response, and the goal must hold for the page the run ended on. A plan that contradicts its own run is not saved.
 4. **The replay.** Later runs send the plan's requests with `fetch` from the page, so the browser's own cookies apply. They open the plan's page and wait a few seconds for the goal. The replay shows in the report as the step `arrange (network replay): <instruction>` and resolves with `modelCalls: 0`.
-5. **The redesign.** When a replay does not reach the goal (a different status, a request that throws, a capture that finds nothing, or a goal that never shows), `arrange` goes back to the page it started on, counts a failure, and runs the UI path again, which designs a new plan.
+5. **The redesign.** When a replay does not reach the goal (a different status, a request that throws, a capture that finds nothing, or a goal that never shows), `arrange` goes back to the page it started on, counts the failure in memory, and runs the UI path again, which designs a new plan. Nothing is written until the UI run has succeeded, so if it throws, the old plan stays. A passing new design is saved with the count kept, not reset.
 
-A key stops designing after two failures in a row, and `arrange` is then a plain `agent.act`. Delete the key's file to start over. A designer that throws or answers with something that is not a plan never fails the test: the UI run already did the arranging, so that counts as a failure and the test carries on.
+Only a replay that reaches its goal sets `failures` back to 0. A plan is proven by reaching its goal, not by passing the check, so a plan that passes the check but never reaches its goal is given up on too.
+
+A key stops designing after two failures, and `arrange` is then a plain `agent.act`; the file keeps `"plan": null`. Delete the key's file to start over. A designer that throws or answers with something that is not a plan never fails the test: the UI run already did the arranging, so that counts as a failure and the test carries on. `lastFailure` says why.
 
 `arrange` calls `agent.act` unchanged when no `designer` is given, when the page has no http(s) origin yet (call `app.open` first), when `mode` is `off`, or when the fixture has no browser.
 
@@ -87,7 +89,7 @@ Sent to a third-party model, this includes anything the app showed or accepted d
 
 One pretty-printed file per key, `<dir>/<hash>.json`, written atomically. The key is the SHA-256 of the format version, the app's identity (the `identity` option, else the page origin when `arrange` is called), the instruction, and the params other than `unique()` ones. It holds no test identity, so the same precondition in two tests shares one plan. A `Secret` param is part of the key by its name and purpose.
 
-The file holds `{ version, instruction, origin, plan, failures }`. `plan` is `null` until a design passed the check, and again after a replay of it failed. A file with another `version` or an unexpected shape counts as a miss.
+The file holds `{ version, instruction, origin, plan, failures, lastFailure? }`. `plan` is `null` until a design passed the check, and again once the key gave up. `failures` counts replays and designs that failed since a replay last reached its goal. `lastFailure` is the reason for the latest one, such as `replay: step 1 answered 409, expected 201` or `design: the answer is not valid JSON`, cut at about 300 characters. It is absent when there is none. A file with another `version` or an unexpected shape counts as a miss.
 
 A plan is JSON:
 
@@ -127,7 +129,7 @@ Before you commit a plan, check what it holds:
 - **Values typed during the UI run are literals in the plan**, unless you marked them with `unique()`. If the run typed a password or a key, the request that carried it is in the log, and the designer can copy it into the plan. This package never reads the value of a `Secret` param, so it cannot take it out. Do not commit such a plan, and prefer not to arrange steps that type secrets.
 - **A file with `"plan": null` and `"failures": 2` switches designing off** for that instruction, for everyone who checks it out. Commit it to keep an instruction on the UI path, or delete it to try again.
 
-A replay that fails on your machine rewrites its file, so it shows in `git status`. In `read-only` nothing is written.
+A replay or a design that fails on your machine rewrites its file, so it shows in `git status`. In `read-only` nothing is written.
 
 ## Identity
 
