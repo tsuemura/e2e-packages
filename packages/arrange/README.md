@@ -73,7 +73,7 @@ A `Designer` is `(prompt: string) => Promise<string>`: a model call, text in and
 | `designer` | none | The model that designs plans. Without one, `arrange` replays the plans it finds and is a plain `agent.act` otherwise. |
 | `identity` | the page's origin | What the app is, for the plan's key. Set it when the app is not served on the same origin every run. See [Identity](#identity). |
 | `dir` | `.e2e/arrange` | Where plans live, resolved from the working directory (the project root when you run `e2e run` there). |
-| `mode` | `read-only` when `CI` is set, else `read-write` | `read-write` replays and designs. `read-only` replays, and never designs, writes, or counts a failure; it needs the plans [committed](#commit-your-plans). `off` always runs `agent.act`. |
+| `mode` | `read-only` when `CI` is set, else `read-write` | `read-write` replays and designs. `read-only` replays, and never designs, writes, or counts a failure; it has plans to replay only where they were designed or [checked out](#sharing-plans). `off` always runs `agent.act`. |
 
 The mode names and the CI default are the same as e2e's `cache` option, but the two are separate settings. e2e's `cache: 'off'` and `--no-cache` do not reach `arrange`: a package cannot read them. To change the mode for one run, set `E2E_ARRANGE`, which wins over the `mode` option:
 
@@ -119,20 +119,20 @@ A plan is JSON:
 
 `{{param:<name>}}` is a `unique()` param, named by its JSON Pointer in `params` without the leading slash (`name`, `address/city`). `{{capture:<name>}}` is a value an earlier step captured from its JSON response with a JSON Pointer. In a JSON body a filled value needs no escaping. In a URL it is percent-encoded. In a string body it is percent-encoded when the content type is a form and raw otherwise. Every URL must be a path on the page's own origin; the parser rejects anything else.
 
-## Commit your plans
+## Sharing plans
 
-To use plans in CI or share them with your team, commit `.e2e/arrange/`, as with e2e's own recordings in `.e2e/cache/`. With `CI` set the mode is `read-only`: CI replays the committed plans and never asks the designer. A checkout without the plans has nothing to replay there, and every `arrange` is a plain `agent.act`.
+Plans live on your machine. That is enough to try `arrange`: your second run replays what your first run designed.
 
-The default differs from e2e's. `e2e init` adds `.e2e/cache/` to `.gitignore`, and you remove that line to commit the recordings. It does not list `.e2e/arrange/`, so your plans show in `git status` unless you ignore them yourself.
+Committing them is optional, as with e2e's own recordings in `.e2e/cache/`. Add `.e2e/arrange/` to `.gitignore` to keep them local. `e2e init` does not list it, so until you do, your plans show in `git status`.
 
-Design on your machine, read the plan, and commit it. The diff is the review: a plan is a list of requests a model wrote, and CI sends them on every run.
+Commit `.e2e/arrange/` when you want your team or CI to use the plans. With `CI` set the mode is `read-only`: CI replays the plans it checked out and never asks the designer. Without committed plans it has nothing to replay, and every `arrange` there is a plain `agent.act`.
 
-Before you commit a plan, check what it holds:
+If you commit plans, read each one first. A plan is a list of requests a model wrote, and CI sends them on every run. Check what it holds:
 
 - **Values typed during the UI run are literals in the plan**, unless you marked them with `unique()`. If the run typed a password or a key, the request that carried it is in the log, and the designer can copy it into the plan. This package never reads the value of a `Secret` param, so it cannot take it out. Do not commit such a plan, and prefer not to arrange steps that type secrets.
 - **A file with `"plan": null` and `"failures": 2` switches designing off** for that instruction, for everyone who checks it out. Commit it to keep an instruction on the UI path, or delete it to try again.
 
-A replay or a design that fails on your machine rewrites its file, so it shows in `git status`. In `read-only` nothing is written.
+A replay or a design that fails on your machine rewrites its file, so a committed plan then shows in `git status`. In `read-only` nothing is written.
 
 ## Identity
 
