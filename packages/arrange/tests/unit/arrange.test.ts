@@ -1,10 +1,11 @@
 import { mkdtemp, readdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { ActResult, Agent } from 'e2e';
+import { unique, type ActResult, type Agent } from 'e2e';
 import { describe, expect, it, vi } from 'vitest';
 import type { ArrangeBrowser, InterceptedRoute } from '../../src/browser.ts';
 import { createArrange, type ArrangeMode } from '../../src/index.ts';
+import { parseParams } from '../../src/params.ts';
 import { newRecording, recordingKey, recordingStore } from '../../src/recording.ts';
 
 const origin = 'http://localhost:3000';
@@ -279,5 +280,98 @@ describe('modes and passthrough', () => {
     expect(t.agent.act).toHaveBeenCalledTimes(1);
     expect(t.isRouting()).toBe(false);
     expect(await t.files()).toEqual([]);
+  });
+});
+
+const bodyFor = (name: string) => JSON.stringify({ name });
+const paramsFor = (name: string) => ({ params: { name: unique(name) } });
+const keyOf = (name: string) => recordingKey(origin, 'seed', parseParams(paramsFor(name).params).keyInput);
+
+describe('arrange with unique params', () => {
+  const first = 'Ada "L" a+b@x y';
+  const second = 'Bob "M" c+d@z w';
+
+  it('records once and replays the next run with its own value', async () => {
+    const t = await setup({ statuses: [201] });
+    t.agent.act.mockImplementation(async () => {
+      await t.pageSends('POST', 201, { 'content-type': 'application/json' }, bodyFor(first));
+      return actResult;
+    });
+
+    await t.arrange('seed', paramsFor(first));
+    const saved = await t.store.load(keyOf(first), ['/name']);
+    expect(JSON.stringify(saved)).not.toContain('Ada');
+    expect(await t.files()).toHaveLength(1);
+
+    await t.arrange('seed', paramsFor(second));
+
+    expect(t.agent.act).toHaveBeenCalledTimes(1);
+    expect(t.sent).toEqual([{ method: 'POST', url: post.url, headers: post.headers, body: bodyFor(second) }]);
+  });
+
+  it('shares one key across values', () => {
+    expect(keyOf(first)).toBe(keyOf(second));
+  });
+
+  it.each([
+    ['a value no request carries', 'unrelated body', first],
+    ['a value shorter than 4 characters', '{"name":"abc"}', 'abc'],
+  ])('saves nothing for %s', async (_name, body, value) => {
+    const t = await setup();
+    t.agent.act.mockImplementation(async () => {
+      await t.pageSends('POST', 201, {}, body);
+      return actResult;
+    });
+
+    await expect(t.arrange('seed', paramsFor(value))).resolves.toBe(actResult);
+
+    expect(await t.files()).toEqual([]);
+  });
+
+  it('removes a stale recording when the new run cannot be templated', async () => {
+    const t = await setup({ statuses: [500] });
+    const stale = newRecording(origin, 'seed', [{ ...post, body: '{"name":"{{param:/name}}"}' }], `${origin}/`, ['/name']);
+    await t.store.save(keyOf(first), stale);
+    t.agent.act.mockImplementation(async () => {
+      await t.pageSends('POST', 201, {}, 'unrelated body');
+      return actResult;
+    });
+
+    await t.arrange('seed', paramsFor(first));
+
+    expect(await t.files()).toEqual([]);
+  });
+
+  it('does not replay a recording whose slots differ from the call', async () => {
+    const t = await setup();
+    await t.store.save(keyOf(first), newRecording(origin, 'seed', [post], `${origin}/`, ['/other']));
+
+    await t.arrange('seed', paramsFor(first));
+
+    expect(t.agent.act).toHaveBeenCalledTimes(1);
+    expect(t.sent).toEqual([]);
+  });
+
+  it('still replays a recording made without slots', async () => {
+    const t = await setup({ statuses: [201] });
+    await t.store.save(t.key, newRecording(origin, 'seed', [post], `${origin}/`));
+
+    await t.arrange('seed');
+
+    expect(t.agent.act).not.toHaveBeenCalled();
+    expect(t.sent).toHaveLength(1);
+  });
+
+  it('replays a recording made with a plain value as that same value', async () => {
+    const t = await setup({ statuses: [201] });
+    t.agent.act.mockImplementation(async () => {
+      await t.pageSends('POST', 201, {}, bodyFor(first));
+      return actResult;
+    });
+    await t.arrange('seed', { params: { name: first } });
+
+    await t.arrange('seed', { params: { name: first } });
+
+    expect(t.sent).toEqual([expect.objectContaining({ body: bodyFor(first) })]);
   });
 });

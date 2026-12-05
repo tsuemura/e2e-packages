@@ -1,6 +1,8 @@
 import type { ActResult } from 'e2e';
 import type { ArrangeBrowser } from './browser.ts';
+import type { Slots } from './params.ts';
 import type { RecordedRequest, Recording } from './recording.ts';
+import { fillRecording } from './template.ts';
 
 type PageRequest = { method: string; url: string; headers: Record<string, string>; body: string | null };
 
@@ -38,17 +40,23 @@ async function replayRequest(browser: ArrangeBrowser, request: RecordedRequest):
 }
 
 /**
- * Sends the recorded requests in order, from the page so the browser's own
- * cookie jar applies. Stops at the first failure and returns `undefined`, so
- * the caller falls back to the UI.
+ * Sends the recorded requests in order with this call's `unique()` values
+ * filled in, from the page so the browser's own cookie jar applies. Stops at
+ * the first failure and returns `undefined`, so the caller falls back to the UI.
  */
-export async function replayRecording(browser: ArrangeBrowser, recording: Recording): Promise<ActResult | undefined> {
-  for (const request of recording.requests) {
+export async function replayRecording(
+  browser: ArrangeBrowser,
+  recording: Recording,
+  slots: Slots,
+): Promise<ActResult | undefined> {
+  const filled = fillRecording(recording, slots);
+  if (!filled) return undefined;
+  for (const request of filled.requests) {
     if (!(await replayRequest(browser, request))) return undefined;
   }
-  if ((await browser.url()) === recording.endUrl) await browser.reload();
-  else await browser.goto(recording.endUrl);
-  const count = recording.requests.length;
+  if ((await browser.url()) === filled.endUrl) await browser.reload();
+  else await browser.goto(filled.endUrl);
+  const count = filled.requests.length;
   return {
     summary: `Replayed ${count} recorded request${count === 1 ? '' : 's'} from the network.`,
     modelCalls: 0,

@@ -5,6 +5,7 @@ import { startRecording } from './record.ts';
 import { parseParams } from './params.ts';
 import { newRecording, recordingKey, recordingStore } from './recording.ts';
 import { replayRecording } from './replay.ts';
+import { templateRecording } from './template.ts';
 
 /** Same signature as `agent.act`, typed from it so the two cannot drift. */
 export type Arrange = Agent['act'];
@@ -62,7 +63,7 @@ export function createArrange(deps: {
     const recording = await store.load(key, slotPaths);
     if (recording) {
       const replayed = await step(`arrange (network replay): ${instruction}`, () =>
-        replayRecording(browser, recording),
+        replayRecording(browser, recording, slots),
       );
       if (replayed) return replayed;
     }
@@ -77,8 +78,12 @@ export function createArrange(deps: {
       throw error;
     }
     const requests = await recorder.stop();
-    if (requests.length > 0) {
-      await store.save(key, newRecording(origin, instruction, requests, await browser.url(), slotPaths));
+    // Nothing is saved when the values cannot be templated faithfully: the
+    // UI path already met the precondition, and a stale recording must go.
+    const templated =
+      requests.length > 0 ? templateRecording({ requests, endUrl: await browser.url() }, slots) : undefined;
+    if (templated) {
+      await store.save(key, newRecording(origin, instruction, templated.requests, templated.endUrl, slotPaths));
     } else if (recording) {
       await store.remove(key);
     }
