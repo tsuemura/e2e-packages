@@ -1,0 +1,33 @@
+{
+  "name": "__PACKAGE_NAME__",
+  "version": "0.0.0",
+  "description": "",
+  "license": "MIT",
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "publishConfig": {
+    "access": "public"
+  },
+  "scripts": {
+    "build": "node -e \"require('node:fs').rmSync('dist',{recursive:true,force:true})\" && tsc --project tsconfig.build.json",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "peerDependencies": {
+    "e2e": ">=0.26.0 <1"
+  },
+  "devDependencies": {
+    "@types/node": "26.6.11",
+    "e2e": "0.26.1",
+    "typescript": "7.0.2",
+    "vitest": "5.1.2"
+  }
+}
