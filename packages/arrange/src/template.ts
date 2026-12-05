@@ -51,12 +51,18 @@ function readPlaceholder(inner: string): { path: string; encoding: Encoding | un
 
 type Spelling = { text: string; placeholder: string; path: string };
 
-/** Every distinct spelling of every slot's value, longest first so a longer spelling is claimed whole. */
-function spellings(slots: Slots): Spelling[] {
+/**
+ * Every distinct spelling of every slot's value, longest first so a longer
+ * spelling is claimed whole. Why `context` goes first: a plain value such as
+ * `alice` is spelled the same in every encoding, and the placeholder must
+ * name the one its surroundings need, or a later value with a quote or an
+ * ampersand would be written unescaped.
+ */
+function spellings(slots: Slots, context?: Encoding): Spelling[] {
   const out: Spelling[] = [];
   for (const [path, value] of slots) {
     const seen = new Set<string>();
-    for (const encoding of [undefined, ...(Object.keys(encoders) as Encoding[])]) {
+    for (const encoding of [context, undefined, ...(Object.keys(encoders) as Encoding[])]) {
       const text = encode(encoding, value);
       if (text === undefined || text === '' || seen.has(text)) continue;
       seen.add(text);
@@ -64,6 +70,12 @@ function spellings(slots: Slots): Spelling[] {
     }
   }
   return out.toSorted((a, b) => b.text.length - a.text.length || (a.path < b.path ? -1 : 1));
+}
+
+function bodyEncoding(contentType: string | undefined): Encoding | undefined {
+  if (contentType?.includes('json')) return 'json';
+  if (contentType?.includes('x-www-form-urlencoded')) return 'form';
+  return undefined;
 }
 
 /** Two slots that share a spelling, or one spelled inside another, leave the text unable to say which slot it holds. */
@@ -105,12 +117,15 @@ export function templateRecording(recorded: Templatable, slots: Slots): Templata
   if (texts.some((text) => text.includes(prefix))) return undefined;
 
   const used = new Set<string>();
+  const inUrl = spellings(slots, 'uri');
   const requests = recorded.requests.map((request) => {
-    const url = templateText(request.url, all, used);
-    return request.body === undefined ? { ...request, url } : { ...request, url, body: templateText(request.body, all, used) };
+    const url = templateText(request.url, inUrl, used);
+    if (request.body === undefined) return { ...request, url };
+    const inBody = spellings(slots, bodyEncoding(request.headers['content-type']));
+    return { ...request, url, body: templateText(request.body, inBody, used) };
   });
   if ([...slots.keys()].some((path) => !used.has(path))) return undefined;
-  return { requests, endUrl: templateText(recorded.endUrl, all, new Set()) };
+  return { requests, endUrl: templateText(recorded.endUrl, inUrl, new Set()) };
 }
 
 function expandText(text: string, slots: Slots): string | undefined {

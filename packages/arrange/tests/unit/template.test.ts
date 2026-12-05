@@ -48,6 +48,20 @@ describe('templateRecording and fillRecording', () => {
     expect(filled?.requests[0]?.url).toBe(`${origin}/s?q=${spellingsOf(nextValue).form}&path=${spellingsOf(nextValue).uri}`);
   });
 
+  it('escapes a later value for its surroundings when the recorded value was plain', () => {
+    const recorded = {
+      requests: [request(`${origin}/api/users?name=alice`, '{"name":"alice"}')],
+      endUrl: `${origin}/users/alice`,
+    };
+
+    const templated = templateRecording(recorded, slotsOf('alice'));
+    const filled = templated && fillRecording(templated, slotsOf('a "b" & c'));
+
+    expect(filled?.requests[0]?.body).toBe('{"name":"a \\"b\\" & c"}');
+    expect(filled?.requests[0]?.url).toBe(`${origin}/api/users?name=${encodeURIComponent('a "b" & c')}`);
+    expect(filled?.endUrl).toBe(`${origin}/users/${encodeURIComponent('a "b" & c')}`);
+  });
+
   it('leaves header values as recorded', () => {
     const withHeader = { ...request(`${origin}/a/${recordedValue}`), headers: { 'x-name': recordedValue } };
     const templated = templateRecording({ requests: [withHeader], endUrl: `${origin}/` }, slotsOf(recordedValue));
