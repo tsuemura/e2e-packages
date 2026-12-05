@@ -1,4 +1,4 @@
-import { mkdtemp, readdir } from 'node:fs/promises';
+import { cp, mkdtemp, readdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { unique, type ActResult, type Agent } from 'e2e';
@@ -114,6 +114,7 @@ async function setup(
     page?: string;
     noBrowser?: boolean;
     noDesigner?: boolean;
+    identity?: string;
     designed?: unknown;
     textOf?: Parameters<typeof fakeBrowser>[0]['textOf'];
     send?: Parameters<typeof fakeBrowser>[0]['send'];
@@ -135,7 +136,12 @@ async function setup(
       steps.push(title);
       return body();
     },
-    options: { dir, mode: options.mode ?? 'read-write', ...(!options.noDesigner && { designer }) },
+    options: {
+      dir,
+      mode: options.mode ?? 'read-write',
+      ...(!options.noDesigner && { designer }),
+      ...(options.identity && { identity: options.identity }),
+    },
     goalWaitMs: 30,
   });
   const store = arrangeStore(dir);
@@ -154,7 +160,7 @@ async function setup(
       fake.go(`/items/${id}`);
       return actResult;
     });
-  return { arrange, agent, designer, steps, store, keyFor, files, uiRunCreates, ...fake };
+  return { arrange, agent, designer, steps, store, keyFor, files, dir, uiRunCreates, ...fake };
 }
 
 describe('arrange without a plan', () => {
@@ -370,6 +376,25 @@ describe('arrange with a cached plan', () => {
 
     expect(t.sent).toEqual([]);
     expect(t.agent.act).toHaveBeenCalledTimes(1);
+  });
+
+  it('uses a plan made on another port when both runs name the same identity', async () => {
+    const first = await setup({ identity: 'items-app' });
+    first.uiRunCreates('Ada', 1);
+    await first.arrange(instruction, withName('Ada'));
+    const [file] = await first.files();
+
+    const second = await setup({
+      identity: 'items-app',
+      page: 'http://localhost:4000/',
+      textOf: (path) => (path === '/items/7' ? 'Item 7\nGrace' : ''),
+      send: () => ({ status: 201, text: '{"id":7}' }),
+    });
+    await cp(join(first.dir, file!), join(second.dir, file!));
+    await second.arrange(instruction, withName('Grace'));
+
+    expect(second.agent.act).not.toHaveBeenCalled();
+    expect(second.navigations).toEqual(['http://localhost:4000/items/7']);
   });
 });
 

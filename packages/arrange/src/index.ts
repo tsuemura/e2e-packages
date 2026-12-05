@@ -25,6 +25,13 @@ export interface ArrangeOptions {
    * plain `agent.act`. `aiDesigner` from `e2e-arrange/ai` makes one from an AI SDK model.
    */
   designer?: Designer;
+  /**
+   * What the app is, for the plan's key. Defaults to the page's origin, port
+   * included, so an app served on another port or URL each run never finds
+   * its plans. Give the same value as `app.identity` in the e2e config, or any
+   * stable name. Never share one across different apps.
+   */
+  identity?: string;
   /** Where plans live. Defaults to `.e2e/arrange` under the working directory. */
   dir?: string;
   /**
@@ -75,7 +82,7 @@ export function createArrange(deps: {
 
     const { keyInput, slots } = parseParams(options?.params);
     const params = paramValues(slots);
-    const key = arrangeKey(origin, instruction, keyInput);
+    const key = arrangeKey(deps.options?.identity ?? origin, instruction, keyInput);
     let file = (await store.load(key)) ?? newArrangeFile(origin, instruction, null, 0);
 
     const { plan } = file;

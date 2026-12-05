@@ -33,10 +33,11 @@ function canonicalJson(value: unknown): string {
 
 /**
  * No test identity on purpose: the same precondition in two tests shares one
- * file. `keyInput` is `parseParams(params).keyInput`.
+ * file. `app` is the `identity` option, else the page's origin. `keyInput` is
+ * `parseParams(params).keyInput`.
  */
-export function arrangeKey(origin: string, instruction: string, keyInput: unknown): string {
-  const input = canonicalJson([version, origin, instruction, keyInput ?? null]);
+export function arrangeKey(app: string, instruction: string, keyInput: unknown): string {
+  const input = canonicalJson([version, app, instruction, keyInput ?? null]);
   return createHash('sha256').update(input).digest('hex');
 }
 

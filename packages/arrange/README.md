@@ -69,6 +69,7 @@ A `Designer` is `(prompt: string) => Promise<string>`: a model call, text in and
 | Option | Default | Meaning |
 | --- | --- | --- |
 | `designer` | none | The model that designs plans. Without one, `arrange` is a plain `agent.act`. |
+| `identity` | the page's origin | What the app is, for the plan's key. Set it when the app is not served on the same origin every run. See [Identity](#identity). |
 | `dir` | `.e2e/arrange` | Where plans live, resolved from the working directory (the project root when you run `e2e run` there). |
 | `mode` | `read-only` when `CI` is set, else `read-write` | `read-write` replays and designs. `read-only` replays, and never designs, writes, or counts a failure. `off` always runs `agent.act`. |
 
@@ -84,7 +85,7 @@ Sent to a third-party model, this includes anything the app showed or accepted d
 
 ## What is stored
 
-One pretty-printed file per key, `<dir>/<hash>.json`, written atomically. The key is the SHA-256 of the format version, the page origin when `arrange` is called, the instruction, and the params other than `unique()` ones. It holds no test identity, so the same precondition in two tests shares one plan. A `Secret` param is part of the key by its name and purpose.
+One pretty-printed file per key, `<dir>/<hash>.json`, written atomically. The key is the SHA-256 of the format version, the app's identity (the `identity` option, else the page origin when `arrange` is called), the instruction, and the params other than `unique()` ones. It holds no test identity, so the same precondition in two tests shares one plan. A `Secret` param is part of the key by its name and purpose.
 
 The file holds `{ version, instruction, origin, plan, failures }`. `plan` is `null` until a design passed the check, and again after a replay of it failed. A file with another `version` or an unexpected shape counts as a miss. Keep `.e2e/` out of git.
 
@@ -109,6 +110,18 @@ A plan is JSON:
 
 `{{param:<name>}}` is a `unique()` param, named by its JSON Pointer in `params` without the leading slash (`name`, `address/city`). `{{capture:<name>}}` is a value an earlier step captured from its JSON response with a JSON Pointer. In a JSON body a filled value needs no escaping. In a URL it is percent-encoded. In a string body it is percent-encoded when the content type is a form and raw otherwise. Every URL must be a path on the page's own origin; the parser rejects anything else.
 
+## Identity
+
+By default a plan is keyed by the page's origin, port included. An app served on a free port (`app.url` with port 0 in the e2e config) or on a per-deploy URL has another origin every run, so its plans are never found.
+
+e2e's own cache keys on `app.identity` from the config, or on the URL as declared, for the same reason. A package cannot read that, so pass a stable name yourself, the same one as `app.identity` if you set it:
+
+```ts
+export const test = withArrange(base, { designer, identity: 'shop' });
+```
+
+A plan holds paths only, so it runs against whatever origin the page is on. Never share one identity across different apps: a plan designed for one would run against the other.
+
 ## Unique params
 
 Mark a value that differs on every run with `unique()` from `e2e`. It does not change the key. The designer sees this run's value and writes `{{param:<name>}}` where it belongs, and each replay fills in the value of its own run.
@@ -131,7 +144,7 @@ A value that is not wrapped in `unique()` is part of the key, and a plan made wi
 - Binary bodies are not supported.
 - Web only. Mobile targets are not supported.
 - Sign-in belongs to e2e sessions, not to `arrange`. An API that needs an `Authorization` header or a per-request CSRF token cannot be replayed: those headers are never recorded, so the replay fails and the UI path runs.
-- Only the page origin at the time of the call is recorded, and a plan is only replayed for that origin.
+- Only requests to the page origin at the time of the call are recorded. Without `identity`, a plan is only found again on that same origin.
 - The designer's answer is not deterministic. A good plan is cached, so only the first run, and a run after a failure, depends on it.
 
 ## API

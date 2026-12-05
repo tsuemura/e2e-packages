@@ -9,12 +9,17 @@ cd "$(dirname "$0")"
 e2e=../../node_modules/.bin/e2e
 
 rm -rf .e2e
-node server.ts &
-server=$!
+# The server picks a free port, so every start is another origin.
+start_server() {
+  rm -f .e2e/tmp/port
+  node server.ts &
+  server=$!
+  until [ -s .e2e/tmp/port ]; do sleep 0.1; done
+  port=$(cat .e2e/tmp/port)
+  export ARRANGE_E2E_PORT=$port
+}
+start_server
 trap 'kill $server' EXIT
-until [ -s .e2e/tmp/port ]; do sleep 0.1; done
-port=$(cat .e2e/tmp/port)
-export ARRANGE_E2E_PORT=$port
 
 # Starts the next run from a clean server and clean logs; the plan store stays.
 reset() {
@@ -92,5 +97,24 @@ ARRANGE_E2E_NAME="Gadget zeta" ARRANGE_E2E_DESIGN=good.json $e2e run arrange.e2e
 ui_ran || fail "stub should have run"
 [ "$(designed)" = 0 ] || fail "designer should not have been asked"
 grep -q '"plan": null' "$planfile" || fail "the file should keep no plan"
+
+echo "== run 7: a fresh store, the plan is designed on one port"
+rm -rf .e2e/arrange
+reset
+ARRANGE_E2E_NAME="Gadget eta" ARRANGE_E2E_DESIGN=good.json $e2e run arrange.e2e.ts
+plan_file
+grep -q '{{capture:id}}' "$planfile" || fail "the file should hold the plan"
+
+echo "== run 8: the server comes back on another port, and the same identity finds the plan"
+first_port=$port
+kill $server
+wait $server 2>/dev/null || true
+start_server
+[ "$port" != "$first_port" ] || fail "the server should be on another port"
+clear_logs
+ARRANGE_E2E_NAME="Gadget theta" ARRANGE_E2E_DESIGN=good.json $e2e run arrange.e2e.ts
+[ ! -e .e2e/tmp/received.log ] || fail "stub should not have run"
+[ "$(designed)" = 0 ] || fail "designer should not have been asked"
+[ "$(cat .e2e/tmp/bodies.log)" = '201 {"name":"Gadget theta"}' ] || fail "replay should have sent name theta, saw: $(cat .e2e/tmp/bodies.log)"
 
 echo "e2e ok"
