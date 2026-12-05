@@ -22,8 +22,8 @@ export type ArrangeMode = 'read-write' | 'read-only' | 'off';
 
 export interface ArrangeOptions {
   /**
-   * The model that designs a plan from a UI run. Without one, `arrange` is a
-   * plain `agent.act`. `aiDesigner` from `e2e-arrange/ai` makes one from an AI SDK model.
+   * The model that designs a plan from a UI run. Without one, `arrange` replays the
+   * plans it finds and is a plain `agent.act` otherwise. `aiDesigner` from `e2e-arrange/ai` makes one from an AI SDK model.
    */
   designer?: Designer;
   /**
@@ -113,7 +113,9 @@ export function createArrange(deps: {
     if (mode !== 'read-write') return agent.act(instruction, options);
     if (!designer || failures >= maxFailures) {
       const result = await agent.act(instruction, options);
-      if (plan) await store.save(key, newArrangeFile(origin, instruction, null, failures, lastFailure)).catch(() => {});
+      // With no designer to replace it, a plan survives one failed replay: the data may have been the cause.
+      const kept = failures >= maxFailures ? null : plan;
+      if (plan) await store.save(key, newArrangeFile(origin, instruction, kept, failures, lastFailure)).catch(() => {});
       return result;
     }
 

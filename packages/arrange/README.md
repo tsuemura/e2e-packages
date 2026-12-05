@@ -30,7 +30,7 @@ Only a replay that reaches its goal sets `failures` back to 0. A plan is proven 
 
 A key stops designing after two failures, and `arrange` is then a plain `agent.act`; the file keeps `"plan": null`. Delete the key's file to start over. A designer that throws or answers with something that is not a plan never fails the test: the UI run already did the arranging, so that counts as a failure and the test carries on. `lastFailure` says why.
 
-`arrange` calls `agent.act` unchanged when no `designer` is given, when the page has no http(s) origin yet (call `app.open` first), when `mode` is `off`, or when the fixture has no browser.
+`arrange` calls `agent.act` unchanged when the page has no http(s) origin yet (call `app.open` first), when `mode` is `off`, or when the fixture has no browser. With no `designer` it still replays the plans it finds and never designs one; a plan then survives one failed replay and is dropped at the second.
 
 ## Set up
 
@@ -70,7 +70,7 @@ A `Designer` is `(prompt: string) => Promise<string>`: a model call, text in and
 
 | Option | Default | Meaning |
 | --- | --- | --- |
-| `designer` | none | The model that designs plans. Without one, `arrange` is a plain `agent.act`. |
+| `designer` | none | The model that designs plans. Without one, `arrange` replays the plans it finds and is a plain `agent.act` otherwise. |
 | `identity` | the page's origin | What the app is, for the plan's key. Set it when the app is not served on the same origin every run. See [Identity](#identity). |
 | `dir` | `.e2e/arrange` | Where plans live, resolved from the working directory (the project root when you run `e2e run` there). |
 | `mode` | `read-only` when `CI` is set, else `read-write` | `read-write` replays and designs. `read-only` replays, and never designs, writes, or counts a failure; it needs the plans [committed](#commit-your-plans). `off` always runs `agent.act`. |
@@ -159,7 +159,7 @@ await agent.arrange('register a user named {name}', { params: { name: unique(nam
 await expect(screen.getByText(name)).toBeVisible();
 ```
 
-A value that is not wrapped in `unique()` is part of the key, and a plan made with it replays that same value, so a second run can hit a unique constraint.
+A value that is not wrapped in `unique()` is part of the key, and a plan made with it replays that same value, so a second run can hit a unique constraint. Each such value has its own plan, so a test that runs over ten values pays for ten UI runs and ten designs the first time. That cannot be shared: how a value shows up in a request (`headache` as `Headache`, or as an id) is not something one run reveals.
 
 ## Limits
 

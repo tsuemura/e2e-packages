@@ -491,14 +491,15 @@ describe('arrange with a cached plan', () => {
     expect(t.designer).toHaveBeenCalledTimes(1);
   });
 
-  it('saves no plan without a designer once the replay failed, after act succeeded', async () => {
+  it('keeps the plan through one failed replay without a designer, and drops it at the second', async () => {
     const t = await withPlan({ send: () => ({ status: 500, text: '{}' }), noDesigner: true });
+    const reason = 'replay: step 1 answered 500, expected 201';
 
     await t.arrange(instruction, withName('Grace'));
+    expect(await t.store.load(t.keyFor('Grace'))).toEqual(newArrangeFile(origin, instruction, plan, 1, reason));
 
-    expect(await t.store.load(t.keyFor('Grace'))).toEqual(
-      newArrangeFile(origin, instruction, null, 1, 'replay: step 1 answered 500, expected 201'),
-    );
+    await t.arrange(instruction, withName('Grace'));
+    expect(await t.store.load(t.keyFor('Grace'))).toEqual(newArrangeFile(origin, instruction, null, 2, reason));
   });
 
   it('cuts a long reason', async () => {
