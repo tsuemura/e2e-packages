@@ -121,13 +121,9 @@ A plan is JSON:
 
 ## Commit your plans
 
-Commit `.e2e/arrange/`, as you commit e2e's own recordings in `.e2e/cache/`. With `CI` set the mode is `read-only`: CI replays the committed plans and never asks the designer. A checkout without the plans has nothing to replay there, and every `arrange` is a plain `agent.act`.
+To use plans in CI or share them with your team, commit `.e2e/arrange/`, as with e2e's own recordings in `.e2e/cache/`. With `CI` set the mode is `read-only`: CI replays the committed plans and never asks the designer. A checkout without the plans has nothing to replay there, and every `arrange` is a plain `agent.act`.
 
-```gitignore
-# e2e run output
-.e2e/results/
-.e2e/tmp/
-```
+The default differs from e2e's. `e2e init` adds `.e2e/cache/` to `.gitignore`, and you remove that line to commit the recordings. It does not list `.e2e/arrange/`, so your plans show in `git status` unless you ignore them yourself.
 
 Design on your machine, read the plan, and commit it. The diff is the review: a plan is a list of requests a model wrote, and CI sends them on every run.
 
