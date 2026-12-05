@@ -2,6 +2,8 @@
 
 A pnpm monorepo for developing and publishing community packages (reporters, tools, and engines) for [e2e](https://www.npmjs.com/package/e2e). Packages live under `packages/` and are published to npm as `e2e-<name>`.
 
+[`examples/reception-kiosk`](examples/reception-kiosk) is a runnable demo of `e2e-arrange`: a check-in that takes about 30 taps through the UI and ends in one request.
+
 ## Create a package
 
 ```sh
