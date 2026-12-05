@@ -85,7 +85,7 @@ async function setup(options: { mode?: ArrangeMode; page?: string; statuses?: (n
     options: { dir, mode: options.mode ?? 'read-write' },
   });
   const store = recordingStore(dir);
-  const key = recordingKey(origin, 'seed');
+  const key = recordingKey(origin, 'seed', undefined);
   const files = () => readdir(dir).catch(() => []);
   return { arrange, agent, steps, store, key, files, ...fake };
 }
