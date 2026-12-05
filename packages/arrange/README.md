@@ -80,7 +80,7 @@ await agent.arrange('register a user named {name}', { params: { name: unique(nam
 await expect(screen.getByText(name)).toBeVisible();
 ```
 
-Each `unique()` value is a slot, found by its JSON Pointer in `params` (`/name`, `/user/email`, `/list/1`). The key hashes the params with each slot replaced by a marker, so the value does not matter but the set of slot paths does. When recording, every occurrence of a slot's value in a request URL, a request body, and the end URL becomes a placeholder, `{{param:/name}}`, that names the slot and how the value was spelled: as given, JSON-escaped, percent-encoded (`|uri`), or form-encoded with `+` for a space (`|form`). Replay fills each placeholder with this call's value in the same spelling. Header values are not templated.
+Each `unique()` value is a slot, found by its JSON Pointer in `params` (`/name`, `/user/email`, `/list/1`). The key hashes the params with each slot replaced by a marker, so the value does not matter but the set of slot paths does. When recording, every occurrence of a slot's value in a request URL, a request body, and the end URL becomes a placeholder, `{{param:/name}}`, that names the slot and how the value was spelled: as given, JSON-escaped, percent-encoded (`|uri`), or form-encoded with `+` for a space (`|form`). Replay fills each placeholder with this call's value in the same spelling. When a plain value is spelled the same in every form, the placeholder takes the form its surroundings need: JSON or form encoding by the body's `content-type`, percent-encoding in a URL. Header values are not templated.
 
 `arrange` saves nothing, still resolves through the UI path, and deletes a stale recording when:
 
