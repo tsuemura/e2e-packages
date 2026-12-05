@@ -23,6 +23,15 @@ function pointerOf(parent: string, key: string | number): string {
 }
 
 /**
+ * The `unique()` values by the name a plan's `{{param:<name>}}` uses: the
+ * JSON Pointer without its leading slash, so `/name` is `name` and
+ * `/address/city` is `address/city`.
+ */
+export function paramValues(slots: Slots): Record<string, string> {
+  return Object.fromEntries([...slots].map(([pointer, value]) => [pointer.slice(1), value]));
+}
+
+/**
  * The one place `params` is read. A `unique()` value becomes a slot and a
  * marker, so the key does not depend on it. A `Secret` contributes its name
  * and purpose, as e2e's own cache key does, and its value is never read.

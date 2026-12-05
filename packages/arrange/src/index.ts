@@ -1,11 +1,15 @@
 import { resolve } from 'node:path';
-import type { ActResult, Agent, TestAPI } from 'e2e';
+import type { Agent, TestAPI } from 'e2e';
 import type { ArrangeBrowser } from './browser.ts';
-import { startRecording } from './record.ts';
-import { parseParams } from './params.ts';
-import { newRecording, recordingKey, recordingStore } from './recording.ts';
-import { replayRecording } from './replay.ts';
-import { templateRecording } from './template.ts';
+import { inconsistencyWithRun } from './check.ts';
+import { designPlan, type Designer } from './design.ts';
+import { paramValues, parseParams } from './params.ts';
+import { startRecording, type Exchange } from './record.ts';
+import { readPageState, replayPlan } from './replay.ts';
+import { arrangeKey, arrangeStore, maxFailures, newArrangeFile, type ArrangeFile } from './store.ts';
+
+export type { Designer } from './design.ts';
+export type { Plan, PlanStep } from './plan.ts';
 
 /** Same signature as `agent.act`, typed from it so the two cannot drift. */
 export type Arrange = Agent['act'];
@@ -16,10 +20,15 @@ export type ArrangeAgent = Agent & { arrange: Arrange };
 export type ArrangeMode = 'read-write' | 'read-only' | 'off';
 
 export interface ArrangeOptions {
-  /** Where recordings live. Defaults to `.e2e/arrange` under the working directory. */
+  /**
+   * The model that designs a plan from a UI run. Without one, `arrange` is a
+   * plain `agent.act`. `aiDesigner` from `e2e-arrange/ai` makes one from an AI SDK model.
+   */
+  designer?: Designer;
+  /** Where plans live. Defaults to `.e2e/arrange` under the working directory. */
   dir?: string;
   /**
-   * `read-write` replays and records, `read-only` only replays, `off` always
+   * `read-write` replays and designs, `read-only` only replays, `off` always
    * takes the UI path. Defaults to `read-only` when `CI` is set, else `read-write`.
    */
   mode?: ArrangeMode;
@@ -41,54 +50,91 @@ function httpOrigin(url: string): string | undefined {
   }
 }
 
-/** The `arrange` of one test: replays a recording when it can, else meets the precondition through the UI. */
+/**
+ * The `arrange` of one test: replays a cached plan when it can, else meets the
+ * precondition through the UI and has the designer turn that run into a plan.
+ */
 export function createArrange(deps: {
   agent: Agent;
   browser: ArrangeBrowser | undefined;
   step: Step;
   options?: ArrangeOptions;
+  /** How long a replay waits for its goal; tests shorten it. */
+  goalWaitMs?: number;
 }): Arrange {
   const { agent, browser, step } = deps;
+  const designer = deps.options?.designer;
   const mode = deps.options?.mode ?? (process.env.CI ? 'read-only' : 'read-write');
-  const store = recordingStore(resolve(process.cwd(), deps.options?.dir ?? '.e2e/arrange'));
+  const store = arrangeStore(resolve(process.cwd(), deps.options?.dir ?? '.e2e/arrange'));
 
   return async (instruction, options) => {
     if (!browser || mode === 'off') return agent.act(instruction, options);
-    const origin = httpOrigin(await browser.url());
+    const startUrl = await browser.url();
+    const origin = httpOrigin(startUrl);
     if (!origin) return agent.act(instruction, options);
 
     const { keyInput, slots } = parseParams(options?.params);
-    const slotPaths = [...slots.keys()];
-    const key = recordingKey(origin, instruction, keyInput);
-    const recording = await store.load(key, slotPaths);
-    if (recording) {
+    const params = paramValues(slots);
+    const key = arrangeKey(origin, instruction, keyInput);
+    let file = (await store.load(key)) ?? newArrangeFile(origin, instruction, null, 0);
+
+    const { plan } = file;
+    if (plan) {
       const replayed = await step(`arrange (network replay): ${instruction}`, () =>
-        replayRecording(browser, recording, slots),
+        replayPlan(browser, origin, plan, params, deps.goalWaitMs),
       );
-      if (replayed) return replayed;
+      if (replayed.ok) return replayed.result;
+      // The replay may have moved the page; the UI path starts where this call did.
+      await browser.goto(startUrl).catch(() => {});
+      file = newArrangeFile(origin, instruction, null, file.failures + 1);
+      if (mode === 'read-write') await store.save(key, file);
     }
-    if (mode === 'read-only') return agent.act(instruction, options);
+    if (!designer || mode !== 'read-write' || file.failures >= maxFailures) return agent.act(instruction, options);
 
     const recorder = await startRecording(browser, origin);
-    let result: ActResult;
+    let result: Awaited<ReturnType<Arrange>>;
     try {
       result = await agent.act(instruction, options);
     } catch (error) {
       await recorder.stop().catch(() => {});
       throw error;
     }
-    const requests = await recorder.stop();
-    // Nothing is saved when the values cannot be templated faithfully: the
-    // UI path already met the precondition, and a stale recording must go.
-    const templated =
-      requests.length > 0 ? templateRecording({ requests, endUrl: await browser.url() }, slots) : undefined;
-    if (templated) {
-      await store.save(key, newRecording(origin, instruction, templated.requests, templated.endUrl, slotPaths));
-    } else if (recording) {
-      await store.remove(key);
-    }
+    const exchanges = await recorder.stop();
+    // The UI run already met the precondition, so nothing below may fail the test.
+    const designed = await step(`arrange (design plan): ${instruction}`, () =>
+      designFile({ browser, designer, file, instruction, params, startUrl, exchanges }),
+    );
+    await store.save(key, designed).catch(() => {});
     return result;
   };
+}
+
+async function designFile(input: {
+  browser: ArrangeBrowser;
+  designer: Designer;
+  file: ArrangeFile;
+  instruction: string;
+  params: Readonly<Record<string, string>>;
+  startUrl: string;
+  exchanges: readonly Exchange[];
+}): Promise<ArrangeFile> {
+  const { browser, designer, file, instruction, params, startUrl, exchanges } = input;
+  try {
+    const end = await readPageState(browser);
+    const { pathname, search } = new URL(startUrl);
+    const plan = await designPlan(designer, {
+      instruction,
+      params,
+      startPath: `${pathname}${search}`,
+      exchanges,
+      end,
+    });
+    // Why before saving: a wrong design costs a failed replay later, and the run it came from can tell now.
+    if (!inconsistencyWithRun(plan, params, exchanges, end)) return newArrangeFile(file.origin, instruction, plan, 0);
+  } catch {
+    // A designer that throws or answers rubbish is a failed design, not a failed test.
+  }
+  return newArrangeFile(file.origin, instruction, null, file.failures + 1);
 }
 
 /**

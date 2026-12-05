@@ -1,10 +1,10 @@
 import { secrets, unique } from 'e2e';
 import { describe, expect, it } from 'vitest';
-import { parseParams } from '../../src/params.ts';
-import { recordingKey } from '../../src/recording.ts';
+import { paramValues, parseParams } from '../../src/params.ts';
+import { arrangeKey } from '../../src/store.ts';
 
 const origin = 'http://localhost:3000';
-const keyOf = (params: Parameters<typeof parseParams>[0]) => recordingKey(origin, 'seed', parseParams(params).keyInput);
+const keyOf = (params: Parameters<typeof parseParams>[0]) => arrangeKey(origin, 'seed', parseParams(params).keyInput);
 
 describe('parseParams', () => {
   it('finds unique values by JSON Pointer, in objects and arrays', () => {
@@ -60,5 +60,12 @@ describe('a secret in the key', () => {
     expect(keyOf({ token: secret('a') })).not.toBe(keyOf({ token: secret('b') }));
     expect(keyOf({ token: secret('a') })).not.toBe(keyOf({ token: 'a' }));
     expect(JSON.stringify(parseParams({ token: secret('a') }).keyInput)).not.toContain('plaintext');
+  });
+});
+
+describe('paramValues', () => {
+  it('names a value by its pointer without the leading slash', () => {
+    const { slots } = parseParams({ name: unique('Ada'), address: { city: unique('Oslo') }, plan: 'pro' });
+    expect(paramValues(slots)).toEqual({ name: 'Ada', 'address/city': 'Oslo' });
   });
 });

@@ -1,0 +1,92 @@
+import { createHash, randomUUID } from 'node:crypto';
+import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { parsePlan, type Plan } from './plan.ts';
+
+/** What one key stores: the designed plan, and how many designs or replays failed since the last good one. */
+export type ArrangeFile = {
+  version: 3;
+  instruction: string;
+  origin: string;
+  /** `null` until a design passed the check, and again once a replay of it failed. */
+  plan: Plan | null;
+  failures: number;
+};
+
+const version = 3;
+
+/** Designing for a key stops at this many failures in a row. Deleting the file starts over. */
+export const maxFailures = 2;
+
+/** JSON with object keys sorted, so key order in `params` does not matter. */
+function canonicalJson(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(canonicalJson).join(',')}]`;
+  if (typeof value === 'object' && value !== null) {
+    const fields = Object.entries(value)
+      .filter(([, entry]) => entry !== undefined)
+      .toSorted(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+      .map(([key, entry]) => `${JSON.stringify(key)}:${canonicalJson(entry)}`);
+    return `{${fields.join(',')}}`;
+  }
+  return JSON.stringify(value) ?? 'null';
+}
+
+/**
+ * No test identity on purpose: the same precondition in two tests shares one
+ * file. `keyInput` is `parseParams(params).keyInput`.
+ */
+export function arrangeKey(origin: string, instruction: string, keyInput: unknown): string {
+  const input = canonicalJson([version, origin, instruction, keyInput ?? null]);
+  return createHash('sha256').update(input).digest('hex');
+}
+
+export function newArrangeFile(origin: string, instruction: string, plan: Plan | null, failures: number): ArrangeFile {
+  return { version, instruction, origin, plan, failures };
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+/** The one place a file's content becomes an `ArrangeFile`; anything unexpected is a miss. */
+export function parseArrangeFile(value: unknown): ArrangeFile | undefined {
+  if (!isRecord(value) || value.version !== version) return undefined;
+  const { instruction, origin, plan, failures } = value;
+  if (typeof instruction !== 'string' || typeof origin !== 'string') return undefined;
+  if (typeof failures !== 'number' || !Number.isInteger(failures) || failures < 0) return undefined;
+  if (plan === null) return newArrangeFile(origin, instruction, null, failures);
+  try {
+    return newArrangeFile(origin, instruction, parsePlan(plan), failures);
+  } catch {
+    return undefined;
+  }
+}
+
+/** One JSON file per key under `dir`. */
+export function arrangeStore(dir: string) {
+  const fileOf = (key: string) => join(dir, `${key}.json`);
+  return {
+    async load(key: string): Promise<ArrangeFile | undefined> {
+      let text: string;
+      try {
+        text = await readFile(fileOf(key), 'utf8');
+      } catch {
+        return undefined;
+      }
+      try {
+        return parseArrangeFile(JSON.parse(text));
+      } catch {
+        return undefined;
+      }
+    },
+    async save(key: string, file: ArrangeFile): Promise<void> {
+      await mkdir(dir, { recursive: true });
+      // Why: rename is atomic, so a parallel worker never reads half a file.
+      const temporary = `${fileOf(key)}.${randomUUID()}.tmp`;
+      await writeFile(temporary, `${JSON.stringify(file, null, 2)}\n`);
+      await rename(temporary, fileOf(key));
+    },
+  };
+}
+
+export type ArrangeStore = ReturnType<typeof arrangeStore>;

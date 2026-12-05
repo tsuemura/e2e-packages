@@ -6,39 +6,61 @@ import { describe, expect, it, vi } from 'vitest';
 import type { ArrangeBrowser, InterceptedRoute } from '../../src/browser.ts';
 import { createArrange, type ArrangeMode } from '../../src/index.ts';
 import { parseParams } from '../../src/params.ts';
-import { newRecording, recordingKey, recordingStore } from '../../src/recording.ts';
+import type { Plan } from '../../src/plan.ts';
+import { arrangeKey, arrangeStore, newArrangeFile } from '../../src/store.ts';
 
 const origin = 'http://localhost:3000';
 const actResult = { summary: 'ui', modelCalls: 1, actions: 2 } as unknown as ActResult;
-const post = {
-  method: 'POST',
-  url: `${origin}/api/items`,
-  headers: { 'content-type': 'application/json' },
-  body: '{"name":"a"}',
-  status: 201,
+
+// The app: POST /api/items answers a server-issued id, and /items/<id> shows the item.
+const plan: Plan = {
+  steps: [
+    {
+      method: 'POST',
+      url: '/api/items',
+      headers: { 'content-type': 'application/json' },
+      body: { name: '{{param:name}}' },
+      expectStatus: 201,
+      capture: { id: '/id' },
+    },
+  ],
+  open: '/items/{{capture:id}}',
+  goal: { url: '/items/{{capture:id}}', texts: ['Item {{capture:id}}', '{{param:name}}'] },
 };
+const withName = (name: string) => ({ params: { name: unique(name) } });
+const instruction = 'add an item named {name}';
 
 type Handler = (route: InterceptedRoute) => void | Promise<void>;
+type Sent = { method: string; url: string; headers: Record<string, string>; body: string | null };
 
-/** A browser whose page sits at `page`, answers replayed requests from `statuses`, and lets a test make the page send requests. */
-function fakeBrowser(page: string, scripted: (number | Error)[] = []) {
-  const statuses = [...scripted];
+function fakeBrowser(options: {
+  page: string;
+  /** What the page at a path shows, given how many times its text was read. */
+  textOf?: (path: string, reads: number) => string;
+  send?: (request: Sent) => { status: number; text: string } | Error;
+}) {
+  let current = options.page;
   let handler: Handler | undefined;
-  const sent: unknown[] = [];
+  let reads = 0;
+  const sent: Sent[] = [];
   const navigations: string[] = [];
   const browser: ArrangeBrowser = {
-    url: async () => page,
+    url: async () => current,
     goto: async (url) => {
-      navigations.push(`goto ${url}`);
+      navigations.push(url);
+      current = url;
+      reads = 0;
     },
-    reload: async () => {
-      navigations.push('reload');
-    },
-    evaluate: (async (_fn: unknown, arg: unknown) => {
+    reload: async () => {},
+    evaluate: (async (_fn: unknown, arg: Sent | null) => {
+      if (arg === null) {
+        const { pathname } = new URL(current);
+        return { title: 'Title', text: options.textOf?.(pathname, reads++) ?? '' };
+      }
       sent.push(arg);
-      const next = statuses.shift() ?? 200;
-      if (next instanceof Error) throw next;
-      return next;
+      const answer = options.send?.(arg) ?? { status: 200, text: '{}' };
+      if (answer instanceof Error) throw answer;
+      return answer;
     }) as ArrangeBrowser['evaluate'],
     route: async (_pattern, routeHandler) => {
       handler = routeHandler;
@@ -48,11 +70,24 @@ function fakeBrowser(page: string, scripted: (number | Error)[] = []) {
     },
   };
   /** The page makes a request; resolves with what the route did to it. */
-  async function pageSends(method: string, status = 200, headers: Record<string, string> = {}, postData?: string) {
+  async function pageSends(
+    method: string,
+    path: string,
+    answer: { status?: number; contentType?: string; body?: string; headers?: Record<string, string>; postData?: string } = {},
+  ) {
     const decisions: string[] = [];
     const route: InterceptedRoute = {
-      request: { url: `${origin}/api/items`, method, headers, ...(postData !== undefined && { postData }) },
-      fetch: async () => ({ status, headers: {}, body: async () => new Uint8Array() }),
+      request: {
+        url: `${origin}${path}`,
+        method,
+        headers: answer.headers ?? {},
+        ...(answer.postData !== undefined && { postData: answer.postData }),
+      },
+      fetch: async () => ({
+        status: answer.status ?? 200,
+        headers: { 'content-type': answer.contentType ?? 'application/json' },
+        body: async () => new TextEncoder().encode(answer.body ?? '{}'),
+      }),
       fulfill: async () => {
         decisions.push('fulfill');
       },
@@ -67,311 +102,335 @@ function fakeBrowser(page: string, scripted: (number | Error)[] = []) {
     await handler(route);
     return decisions;
   }
-  return { browser, sent, navigations, pageSends, isRouting: () => handler !== undefined };
+  const go = (path: string) => {
+    current = `${origin}${path}`;
+  };
+  return { browser, sent, navigations, pageSends, go, isRouting: () => handler !== undefined };
 }
 
-async function setup(options: { mode?: ArrangeMode; page?: string; statuses?: (number | Error)[]; noBrowser?: boolean } = {}) {
+async function setup(
+  options: {
+    mode?: ArrangeMode;
+    page?: string;
+    noBrowser?: boolean;
+    noDesigner?: boolean;
+    designed?: unknown;
+    textOf?: Parameters<typeof fakeBrowser>[0]['textOf'];
+    send?: Parameters<typeof fakeBrowser>[0]['send'];
+  } = {},
+) {
   const dir = await mkdtemp(join(tmpdir(), 'arrange-flow-'));
-  const fake = fakeBrowser(options.page ?? `${origin}/`, options.statuses);
+  const fake = fakeBrowser({
+    page: options.page ?? `${origin}/`,
+    textOf: options.textOf ?? ((path, _reads) => (path.startsWith('/items/') ? 'Item 1\nAda' : '')),
+    ...(options.send && { send: options.send }),
+  });
   const agent = { act: vi.fn(async () => actResult) } as unknown as Agent & { act: ReturnType<typeof vi.fn> };
+  const designer = vi.fn(async (_prompt: string) => JSON.stringify(options.designed ?? plan));
   const steps: string[] = [];
-  const step: Parameters<typeof createArrange>[0]['step'] = async (title, body) => {
-    steps.push(title);
-    return body();
-  };
   const arrange = createArrange({
     agent,
     browser: options.noBrowser ? undefined : fake.browser,
-    step,
-    options: { dir, mode: options.mode ?? 'read-write' },
+    step: async (title, body) => {
+      steps.push(title);
+      return body();
+    },
+    options: { dir, mode: options.mode ?? 'read-write', ...(!options.noDesigner && { designer }) },
+    goalWaitMs: 30,
   });
-  const store = recordingStore(dir);
-  const key = recordingKey(origin, 'seed', undefined);
+  const store = arrangeStore(dir);
+  const keyFor = (name = 'Ada') => arrangeKey(origin, instruction, parseParams(withName(name).params).keyInput);
   const files = () => readdir(dir).catch(() => []);
-  return { arrange, agent, steps, store, key, files, ...fake };
+  /** What `act` does for the UI run: the page posts, then lands on the item page. */
+  const uiRunCreates = (name: string, id: number, status = 201) =>
+    agent.act.mockImplementation(async () => {
+      await fake.pageSends('POST', '/api/items', {
+        status,
+        body: JSON.stringify({ id }),
+        headers: { 'content-type': 'application/json', cookie: 'sid=secret' },
+        postData: JSON.stringify({ name }),
+      });
+      await fake.pageSends('GET', `/items/${id}`, { contentType: 'text/html', body: '<h1>Item</h1>' });
+      fake.go(`/items/${id}`);
+      return actResult;
+    });
+  return { arrange, agent, designer, steps, store, keyFor, files, uiRunCreates, ...fake };
 }
 
-describe('arrange without a recording', () => {
-  it('runs act and saves the state-changing requests the page made', async () => {
+describe('arrange without a plan', () => {
+  it('runs act, shows the designer the run, and saves the plan it designed', async () => {
     const t = await setup();
-    t.agent.act.mockImplementation(async () => {
-      expect(await t.pageSends('POST', 201, { cookie: 'sid=1', 'content-type': 'application/json' }, '{"name":"a"}')).toEqual(['fulfill']);
-      expect(await t.pageSends('GET')).toEqual(['fallback']);
-      return actResult;
-    });
+    t.uiRunCreates('Ada', 1);
 
-    await expect(t.arrange('seed')).resolves.toBe(actResult);
+    await expect(t.arrange(instruction, withName('Ada'))).resolves.toBe(actResult);
 
-    expect(await t.store.load(t.key, [])).toEqual(
-      newRecording(origin, 'seed', [{ ...post, headers: { 'content-type': 'application/json' } }], `${origin}/`),
-    );
+    expect(await t.store.load(t.keyFor())).toEqual(newArrangeFile(origin, instruction, plan, 0));
+    expect(t.designer).toHaveBeenCalledTimes(1);
+    const prompt = t.designer.mock.calls[0]?.[0] ?? '';
+    expect(prompt).toContain(instruction);
+    expect(prompt).toContain('"name":"Ada"');
+    expect(prompt).toContain('/api/items');
+    expect(prompt).toContain('{\\"id\\":1}');
+    expect(prompt).toContain('Item 1');
+    expect(prompt).not.toContain('sid=secret');
     expect(t.isRouting()).toBe(false);
+    expect(t.steps).toEqual([`arrange (design plan): ${instruction}`]);
   });
 
-  it('saves nothing when the page made no state-changing request', async () => {
+  it('records every method and hands each request on to the network', async () => {
     const t = await setup();
     t.agent.act.mockImplementation(async () => {
-      await t.pageSends('GET');
+      expect(await t.pageSends('GET', '/items/1')).toEqual(['fulfill']);
+      expect(await t.pageSends('POST', '/api/items', { status: 201 })).toEqual(['fulfill']);
       return actResult;
     });
 
-    await t.arrange('seed');
+    await t.arrange(instruction, withName('Ada'));
+  });
 
+  it('is a plain act without a designer', async () => {
+    const t = await setup({ noDesigner: true });
+    const options = { maxSteps: 3 };
+
+    await t.arrange(instruction, options);
+
+    expect(t.agent.act).toHaveBeenCalledWith(instruction, options);
+    expect(t.isRouting()).toBe(false);
     expect(await t.files()).toEqual([]);
   });
 
-  it('saves nothing and rethrows the same error when act rejects', async () => {
+  it('rethrows the error act throws, designs nothing, and stops recording', async () => {
     const t = await setup();
     const failure = new Error('step failed');
     t.agent.act.mockImplementation(async () => {
-      await t.pageSends('POST', 201, {}, '{}');
+      await t.pageSends('POST', '/api/items', { status: 201 });
       throw failure;
     });
 
-    await expect(t.arrange('seed')).rejects.toBe(failure);
+    await expect(t.arrange(instruction, withName('Ada'))).rejects.toBe(failure);
 
-    expect(await t.files()).toEqual([]);
+    expect(t.designer).not.toHaveBeenCalled();
     expect(t.isRouting()).toBe(false);
-  });
-
-  it('passes the act options through', async () => {
-    const t = await setup();
-    const options = { maxSteps: 3 };
-    await t.arrange('seed', options);
-    expect(t.agent.act).toHaveBeenCalledWith('seed', options);
+    expect(await t.files()).toEqual([]);
   });
 });
 
-describe('arrange with a recording', () => {
-  const recorded = newRecording(origin, 'seed', [post, { ...post, url: `${origin}/api/other`, status: 200 }], `${origin}/items`);
+describe('a design that does not hold', () => {
+  const inconsistent = { ...plan, steps: [{ ...plan.steps[0]!, expectStatus: 200 }] };
 
-  it('replays every request in order, opens the end page, and never calls act', async () => {
-    const t = await setup({ statuses: [201, 200] });
-    await t.store.save(t.key, recorded);
+  it('is not saved, and counts a failure', async () => {
+    const t = await setup({ designed: inconsistent });
+    t.uiRunCreates('Ada', 1);
 
-    const result = await t.arrange('seed');
+    await expect(t.arrange(instruction, withName('Ada'))).resolves.toBe(actResult);
+
+    expect(await t.store.load(t.keyFor())).toEqual(newArrangeFile(origin, instruction, null, 1));
+  });
+
+  it.each([
+    ['throws', async () => Promise.reject(new Error('model offline'))],
+    ['answers rubbish', async () => 'I would rather not'],
+    ['answers a plan with an absolute url', async () => JSON.stringify({ ...plan, open: 'https://evil.example/' })],
+  ])('never fails the test when the designer %s', async (_name, answer) => {
+    const t = await setup();
+    t.designer.mockImplementation(answer);
+    t.uiRunCreates('Ada', 1);
+
+    await expect(t.arrange(instruction, withName('Ada'))).resolves.toBe(actResult);
+
+    expect(await t.store.load(t.keyFor())).toEqual(newArrangeFile(origin, instruction, null, 1));
+  });
+
+  it('gives up after two failures: the third call is a plain act', async () => {
+    const t = await setup({ designed: inconsistent });
+    t.uiRunCreates('Ada', 1);
+    await t.arrange(instruction, withName('Ada'));
+    await t.arrange(instruction, withName('Ada'));
+    expect(t.designer).toHaveBeenCalledTimes(2);
+
+    t.agent.act.mockReset();
+    t.agent.act.mockResolvedValue(actResult);
+    await t.arrange(instruction, withName('Ada'));
+
+    expect(t.designer).toHaveBeenCalledTimes(2);
+    expect(t.agent.act).toHaveBeenCalledTimes(1);
+    expect(t.isRouting()).toBe(false);
+    expect(await t.store.load(t.keyFor())).toEqual(newArrangeFile(origin, instruction, null, 2));
+  });
+
+  it('starts over when a design finally holds', async () => {
+    const t = await setup();
+    await t.store.save(t.keyFor(), newArrangeFile(origin, instruction, null, 1));
+    t.uiRunCreates('Ada', 1);
+
+    await t.arrange(instruction, withName('Ada'));
+
+    expect(await t.store.load(t.keyFor())).toEqual(newArrangeFile(origin, instruction, plan, 0));
+  });
+});
+
+async function withPlan(options: Parameters<typeof setup>[0] = {}) {
+  const t = await setup({
+    send: () => ({ status: 201, text: '{"id":5}' }),
+    textOf: (path) => {
+      const id = /^\/items\/(\d+)$/.exec(path)?.[1];
+      return id ? `Item ${id}\nGrace` : '';
+    },
+    ...options,
+  });
+  await t.store.save(t.keyFor('Grace'), newArrangeFile(origin, instruction, plan, 0));
+  return t;
+}
+
+describe('arrange with a cached plan', () => {
+  it('sends the steps with this run\'s value, opens the captured page, and never calls act or the designer', async () => {
+    const t = await withPlan();
+
+    const result = await t.arrange(instruction, withName('Grace'));
+
+    expect(t.sent).toEqual([
+      { method: 'POST', url: '/api/items', headers: { 'content-type': 'application/json' }, body: '{"name":"Grace"}' },
+    ]);
+    expect(t.navigations).toEqual([`${origin}/items/5`]);
+    expect(t.agent.act).not.toHaveBeenCalled();
+    expect(t.designer).not.toHaveBeenCalled();
+    expect(result).toMatchObject({ modelCalls: 0, actions: 0 });
+    expect(t.steps).toEqual([`arrange (network replay): ${instruction}`]);
+  });
+
+  it('waits for a page that renders late', async () => {
+    const t = await withPlan({ textOf: (path, reads) => (path === '/items/5' && reads >= 1 ? 'Item 5\nGrace' : '') });
+
+    await t.arrange(instruction, withName('Grace'));
 
     expect(t.agent.act).not.toHaveBeenCalled();
-    expect(t.sent).toEqual([
-      { method: 'POST', url: post.url, headers: post.headers, body: post.body },
-      { method: 'POST', url: `${origin}/api/other`, headers: post.headers, body: post.body },
-    ]);
-    expect(t.navigations).toEqual([`goto ${origin}/items`]);
-    expect(result).toMatchObject({ modelCalls: 0, actions: 0 });
-    expect(result.summary).toContain('network');
-    expect(t.steps).toEqual(['arrange (network replay): seed']);
   });
 
-  it('reloads when the page is already at the end page', async () => {
-    const t = await setup({ page: `${origin}/items`, statuses: [201, 200] });
-    await t.store.save(t.key, recorded);
+  it('counts a redirect as the 3xx it expects', async () => {
+    const redirecting: Plan = {
+      steps: [{ method: 'POST', url: '/api/items', expectStatus: 302 }],
+      open: '/items/1',
+      goal: { url: '/items/1', texts: ['Item 1'] },
+    };
+    const t = await withPlan({ send: () => ({ status: 0, text: '' }) });
+    await t.store.save(t.keyFor('Grace'), newArrangeFile(origin, instruction, redirecting, 0));
 
-    await t.arrange('seed');
-
-    expect(t.navigations).toEqual(['reload']);
-  });
-
-  it('counts a manual redirect as the recorded 3xx', async () => {
-    const t = await setup({ statuses: [0] });
-    await t.store.save(t.key, newRecording(origin, 'seed', [{ ...post, status: 302 }], `${origin}/`));
-
-    await t.arrange('seed');
+    await t.arrange(instruction, withName('Grace'));
 
     expect(t.agent.act).not.toHaveBeenCalled();
   });
 
   it.each([
-    ['a different status', [201, 500]],
-    ['a thrown fetch', [new Error('offline')]],
-  ])('falls back to the UI on %s and stops at the first failure', async (_name, statuses) => {
-    const t = await setup({ statuses });
-    await t.store.save(t.key, recorded);
-
-    await expect(t.arrange('seed')).resolves.toBe(actResult);
-
-    expect(t.agent.act).toHaveBeenCalledTimes(1);
-    expect(t.sent).toHaveLength(statuses.length);
-    expect(t.navigations).toEqual([]);
-  });
-
-  it('replaces a stale recording with the one the UI path made', async () => {
-    const t = await setup({ statuses: [500] });
-    await t.store.save(t.key, recorded);
+    ['answers another status', { send: () => ({ status: 500, text: '{}' }) }],
+    ['throws', { send: () => new Error('offline') }],
+    ['answers with no id to capture', { send: () => ({ status: 201, text: '{}' }) }],
+    ['lands on a page without the goal', { textOf: () => 'Something else' }],
+  ])('falls back to the UI when the replay %s, from the page the call started on', async (_name, scripted) => {
+    const t = await withPlan(scripted);
+    t.uiRunCreates('Grace', 6);
+    const uiRun = t.agent.act.getMockImplementation() as () => Promise<ActResult>;
+    const startedOn: string[] = [];
     t.agent.act.mockImplementation(async () => {
-      await t.pageSends('POST', 202, {}, '{}');
-      return actResult;
+      startedOn.push(await t.browser.url());
+      return uiRun();
     });
 
-    await t.arrange('seed');
+    await expect(t.arrange(instruction, withName('Grace'))).resolves.toBe(actResult);
 
-    expect((await t.store.load(t.key, []))?.requests.map((request) => request.status)).toEqual([202]);
+    expect(startedOn).toEqual([`${origin}/`]);
+    expect(t.designer).toHaveBeenCalledTimes(1);
   });
 
-  it('deletes a stale recording when the UI path made no request', async () => {
-    const t = await setup({ statuses: [500] });
-    await t.store.save(t.key, recorded);
+  it('replaces the failed plan with the redesigned one and starts counting again', async () => {
+    const t = await withPlan({ send: () => ({ status: 500, text: '{}' }) });
+    t.uiRunCreates('Grace', 6);
 
-    await t.arrange('seed');
+    await t.arrange(instruction, withName('Grace'));
 
-    expect(await t.files()).toEqual([]);
+    expect(await t.store.load(t.keyFor('Grace'))).toEqual(newArrangeFile(origin, instruction, plan, 0));
   });
 
-  it('does not use a recording made for another origin', async () => {
-    const t = await setup({ page: 'http://localhost:4000/' });
-    await t.store.save(t.key, recorded);
+  it('counts the failed replay and, when the redesign fails too, gives up with no plan', async () => {
+    const t = await withPlan({ send: () => ({ status: 500, text: '{}' }) });
+    t.designer.mockRejectedValue(new Error('model offline'));
 
-    await t.arrange('seed');
+    await t.arrange(instruction, withName('Grace'));
 
+    expect(await t.store.load(t.keyFor('Grace'))).toEqual(newArrangeFile(origin, instruction, null, 2));
+    t.agent.act.mockClear();
+    await t.arrange(instruction, withName('Grace'));
+    expect(t.designer).toHaveBeenCalledTimes(1);
     expect(t.agent.act).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not use a plan made for another origin', async () => {
+    const t = await withPlan({ page: 'http://localhost:4000/' });
+
+    await t.arrange(instruction, withName('Grace'));
+
     expect(t.sent).toEqual([]);
+    expect(t.agent.act).toHaveBeenCalledTimes(1);
   });
 });
 
-describe('modes and passthrough', () => {
-  const recorded = newRecording(origin, 'seed', [post], `${origin}/`);
+const seeded = (t: Awaited<ReturnType<typeof setup>>) =>
+  t.store.save(t.keyFor(), newArrangeFile(origin, instruction, plan, 0));
 
-  it('read-only replays but never writes', async () => {
-    const t = await setup({ mode: 'read-only', statuses: [201] });
-    await t.store.save(t.key, recorded);
-    await t.arrange('seed');
+describe('modes and passthrough', () => {
+  it('read-only replays but never designs or writes', async () => {
+    const t = await setup({ mode: 'read-only', send: () => ({ status: 201, text: '{"id":1}' }) });
+    await seeded(t);
+    await t.arrange(instruction, withName('Ada'));
     expect(t.agent.act).not.toHaveBeenCalled();
   });
 
-  it('read-only neither records nor deletes when replay fails', async () => {
-    const t = await setup({ mode: 'read-only', statuses: [500] });
-    await t.store.save(t.key, recorded);
+  it('read-only keeps the file when the replay fails, and runs act without recording', async () => {
+    const t = await setup({ mode: 'read-only', send: () => ({ status: 500, text: '{}' }) });
+    await seeded(t);
     t.agent.act.mockImplementation(async () => {
       expect(t.isRouting()).toBe(false);
       return actResult;
     });
 
-    await t.arrange('seed');
+    await t.arrange(instruction, withName('Ada'));
 
-    expect(await t.store.load(t.key, [])).toEqual(recorded);
-  });
-
-  it('read-only saves nothing on a miss', async () => {
-    const t = await setup({ mode: 'read-only' });
-    await t.arrange('seed');
-    expect(await t.files()).toEqual([]);
+    expect(await t.store.load(t.keyFor())).toEqual(newArrangeFile(origin, instruction, plan, 0));
+    expect(t.designer).not.toHaveBeenCalled();
   });
 
   it('off calls act and touches neither the store nor the browser', async () => {
-    const t = await setup({ mode: 'off', statuses: [201] });
-    await t.store.save(t.key, recorded);
+    const t = await setup({ mode: 'off' });
+    await seeded(t);
 
-    await expect(t.arrange('seed')).resolves.toBe(actResult);
+    await expect(t.arrange(instruction, withName('Ada'))).resolves.toBe(actResult);
 
     expect(t.agent.act).toHaveBeenCalledTimes(1);
     expect(t.sent).toEqual([]);
-    expect(await t.store.load(t.key, [])).toEqual(recorded);
+    expect(t.designer).not.toHaveBeenCalled();
   });
 
   it('calls act when there is no browser', async () => {
     const t = await setup({ noBrowser: true });
-    await expect(t.arrange('seed', { maxSteps: 1 })).resolves.toBe(actResult);
-    expect(t.agent.act).toHaveBeenCalledWith('seed', { maxSteps: 1 });
+    await expect(t.arrange(instruction, { maxSteps: 1 })).resolves.toBe(actResult);
+    expect(t.agent.act).toHaveBeenCalledWith(instruction, { maxSteps: 1 });
     expect(await t.files()).toEqual([]);
   });
 
   it('calls act and writes nothing when the page has no http origin yet', async () => {
     const t = await setup({ page: 'about:blank' });
-    await t.arrange('seed');
+    await t.arrange(instruction);
     expect(t.agent.act).toHaveBeenCalledTimes(1);
     expect(t.isRouting()).toBe(false);
     expect(await t.files()).toEqual([]);
   });
 });
 
-const bodyFor = (name: string) => JSON.stringify({ name });
-const paramsFor = (name: string) => ({ params: { name: unique(name) } });
-const keyOf = (name: string) => recordingKey(origin, 'seed', parseParams(paramsFor(name).params).keyInput);
+const keyOf = (params: Parameters<typeof parseParams>[0]) =>
+  arrangeKey(origin, instruction, parseParams(params).keyInput);
 
-describe('arrange with unique params', () => {
-  const first = 'Ada "L" a+b@x y';
-  const second = 'Bob "M" c+d@z w';
-
-  it('records once and replays the next run with its own value', async () => {
-    const t = await setup({ statuses: [201] });
-    t.agent.act.mockImplementation(async () => {
-      await t.pageSends('POST', 201, { 'content-type': 'application/json' }, bodyFor(first));
-      return actResult;
-    });
-
-    await t.arrange('seed', paramsFor(first));
-    const saved = await t.store.load(keyOf(first), ['/name']);
-    expect(JSON.stringify(saved)).not.toContain('Ada');
-    expect(await t.files()).toHaveLength(1);
-
-    await t.arrange('seed', paramsFor(second));
-
-    expect(t.agent.act).toHaveBeenCalledTimes(1);
-    expect(t.sent).toEqual([{ method: 'POST', url: post.url, headers: post.headers, body: bodyFor(second) }]);
-  });
-
-  it('shares one key across values', () => {
-    expect(keyOf(first)).toBe(keyOf(second));
-  });
-
-  it.each([
-    ['a value no request carries', 'unrelated body', first],
-    ['a value shorter than 4 characters', '{"name":"abc"}', 'abc'],
-  ])('saves nothing for %s', async (_name, body, value) => {
-    const t = await setup();
-    t.agent.act.mockImplementation(async () => {
-      await t.pageSends('POST', 201, {}, body);
-      return actResult;
-    });
-
-    await expect(t.arrange('seed', paramsFor(value))).resolves.toBe(actResult);
-
-    expect(await t.files()).toEqual([]);
-  });
-
-  it('removes a stale recording when the new run cannot be templated', async () => {
-    const t = await setup({ statuses: [500] });
-    const stale = newRecording(origin, 'seed', [{ ...post, body: '{"name":"{{param:/name}}"}' }], `${origin}/`, ['/name']);
-    await t.store.save(keyOf(first), stale);
-    t.agent.act.mockImplementation(async () => {
-      await t.pageSends('POST', 201, {}, 'unrelated body');
-      return actResult;
-    });
-
-    await t.arrange('seed', paramsFor(first));
-
-    expect(await t.files()).toEqual([]);
-  });
-
-  it('does not replay a recording whose slots differ from the call', async () => {
-    const t = await setup();
-    await t.store.save(keyOf(first), newRecording(origin, 'seed', [post], `${origin}/`, ['/other']));
-
-    await t.arrange('seed', paramsFor(first));
-
-    expect(t.agent.act).toHaveBeenCalledTimes(1);
-    expect(t.sent).toEqual([]);
-  });
-
-  it('still replays a recording made without slots', async () => {
-    const t = await setup({ statuses: [201] });
-    await t.store.save(t.key, newRecording(origin, 'seed', [post], `${origin}/`));
-
-    await t.arrange('seed');
-
-    expect(t.agent.act).not.toHaveBeenCalled();
-    expect(t.sent).toHaveLength(1);
-  });
-
-  it('replays a recording made with a plain value as that same value', async () => {
-    const t = await setup({ statuses: [201] });
-    t.agent.act.mockImplementation(async () => {
-      await t.pageSends('POST', 201, {}, bodyFor(first));
-      return actResult;
-    });
-    await t.arrange('seed', { params: { name: first } });
-
-    await t.arrange('seed', { params: { name: first } });
-
-    expect(t.sent).toEqual([expect.objectContaining({ body: bodyFor(first) })]);
+describe('the key', () => {
+  it('is shared by two unique values and told apart from a plain one', () => {
+    expect(keyOf(withName('a').params)).toBe(keyOf(withName('b').params));
+    expect(keyOf(withName('a').params)).not.toBe(keyOf({ name: 'a' }));
   });
 });

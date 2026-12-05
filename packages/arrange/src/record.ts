@@ -1,27 +1,43 @@
 import type { ArrangeBrowser, InterceptedRoute } from './browser.ts';
-import { recordableHeaders, type RecordedRequest } from './recording.ts';
+import { recordableHeaders } from './headers.ts';
 
 /** How long no new request must arrive after the last answer before recording stops. */
 const quietMs = 100;
-const readOnlyMethods = new Set(['GET', 'HEAD', 'OPTIONS']);
+/** Response bodies kept per exchange; the check reads captures from them. */
+const maxBodyChars = 20_000;
 // The body arrives decoded and its length changes, so these would corrupt the answer.
 const stale = new Set(['content-encoding', 'content-length', 'transfer-encoding']);
+const readableTypes = /json|html|text\/plain|xml/i;
+
+/** One same-origin HTTP exchange of the UI run. */
+export type Exchange = {
+  method: string;
+  /** Path and query, relative to the origin. */
+  path: string;
+  headers: Record<string, string>;
+  /** As sent. A login body holds the password. */
+  requestBody?: string;
+  status: number;
+  contentType: string;
+  /** Kept for JSON, HTML, and text responses, cut at a limit. */
+  responseBody?: string;
+};
 
 function escapeRegExp(text: string): string {
   return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
 export type Recorder = {
-  /** Stops recording and resolves with the requests, in the order the page sent them. */
-  stop(): Promise<RecordedRequest[]>;
+  /** Stops recording and resolves with the exchanges, in the order the page sent them. */
+  stop(): Promise<Exchange[]>;
 };
 
 /**
- * Records the state-changing requests the page makes to `origin` until `stop`.
- * Each one is fetched and handed back unchanged, so the app cannot tell.
+ * Records every request the page makes to `origin` until `stop`. Each one is
+ * fetched and handed back unchanged, so the app cannot tell.
  */
 export async function startRecording(browser: ArrangeBrowser, origin: string): Promise<Recorder> {
-  const slots: (RecordedRequest | undefined)[] = [];
+  const slots: (Exchange | undefined)[] = [];
   const inFlight: Promise<void>[] = [];
   const pattern = new RegExp(`^${escapeRegExp(origin)}/`);
 
@@ -40,13 +56,23 @@ export async function startRecording(browser: ArrangeBrowser, origin: string): P
       if (!stale.has(name.toLowerCase())) answer[name] = value;
     }
     await route.fulfill({ status: upstream.status, headers: answer, body });
-    const recorded: RecordedRequest = { method, url, headers: recordableHeaders(headers), status: upstream.status };
-    if (postData !== undefined) recorded.body = postData;
-    slots[slot] = recorded;
+    const contentType = Object.entries(upstream.headers).find(([name]) => name.toLowerCase() === 'content-type')?.[1] ?? '';
+    const { pathname, search } = new URL(url);
+    const exchange: Exchange = {
+      method,
+      path: `${pathname}${search}`,
+      headers: recordableHeaders(headers),
+      status: upstream.status,
+      contentType,
+    };
+    if (postData !== undefined) exchange.requestBody = postData;
+    if (readableTypes.test(contentType)) exchange.responseBody = new TextDecoder().decode(body).slice(0, maxBodyChars);
+    slots[slot] = exchange;
   }
 
   await browser.route(pattern, async (route) => {
-    if (readOnlyMethods.has(route.request.method.toUpperCase())) {
+    // A stream never ends, so waiting for its answer would hang `stop`.
+    if (route.request.headers['accept']?.includes('text/event-stream')) {
       await route.fallback();
       return;
     }
