@@ -1,7 +1,8 @@
 import { expect } from 'e2e';
 import { test } from './fixtures.ts';
 
-test('arrange runs through the configured executor', async ({ agent }) => {
-  const result = await agent.arrange('seed one customer');
-  expect(result.summary).toBe('stub ran seed one customer');
+test('arrange meets the precondition', async ({ agent, app, screen }) => {
+  await app.open('/');
+  await agent.arrange('add one item');
+  await expect(screen.getByText('Widget 1')).toBeVisible();
 });

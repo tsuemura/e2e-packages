@@ -41,6 +41,11 @@ describe('recordableHeaders', () => {
   });
 });
 
+async function freshStore() {
+  const dir = await mkdtemp(join(tmpdir(), 'arrange-store-'));
+  return { dir, store: recordingStore(join(dir, 'nested')) };
+}
+
 describe('recordingStore', () => {
   const recording = newRecording(
     origin,
@@ -48,11 +53,6 @@ describe('recordingStore', () => {
     [{ method: 'POST', url: `${origin}/api/items`, headers: { 'content-type': 'application/json' }, body: '{}', status: 201 }],
     `${origin}/`,
   );
-
-  async function freshStore() {
-    const dir = await mkdtemp(join(tmpdir(), 'arrange-store-'));
-    return { dir, store: recordingStore(join(dir, 'nested')) };
-  }
 
   it('loads what it saved', async () => {
     const { store } = await freshStore();
