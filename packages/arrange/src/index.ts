@@ -2,6 +2,7 @@ import { resolve } from 'node:path';
 import type { ActResult, Agent, TestAPI } from 'e2e';
 import type { ArrangeBrowser } from './browser.ts';
 import { startRecording } from './record.ts';
+import { parseParams } from './params.ts';
 import { newRecording, recordingKey, recordingStore } from './recording.ts';
 import { replayRecording } from './replay.ts';
 
@@ -55,8 +56,10 @@ export function createArrange(deps: {
     const origin = httpOrigin(await browser.url());
     if (!origin) return agent.act(instruction, options);
 
-    const key = recordingKey(origin, instruction, options?.params);
-    const recording = await store.load(key);
+    const { keyInput, slots } = parseParams(options?.params);
+    const slotPaths = [...slots.keys()];
+    const key = recordingKey(origin, instruction, keyInput);
+    const recording = await store.load(key, slotPaths);
     if (recording) {
       const replayed = await step(`arrange (network replay): ${instruction}`, () =>
         replayRecording(browser, recording),
@@ -75,7 +78,7 @@ export function createArrange(deps: {
     }
     const requests = await recorder.stop();
     if (requests.length > 0) {
-      await store.save(key, newRecording(origin, instruction, requests, await browser.url()));
+      await store.save(key, newRecording(origin, instruction, requests, await browser.url(), slotPaths));
     } else if (recording) {
       await store.remove(key);
     }

@@ -2,7 +2,7 @@ import { mkdtemp, readdir, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { newRecording, recordableHeaders, recordingKey, recordingStore } from '../../src/recording.ts';
+import { newRecording, parseRecording, recordableHeaders, recordingKey, recordingStore } from '../../src/recording.ts';
 
 const origin = 'http://localhost:3000';
 
@@ -57,17 +57,17 @@ describe('recordingStore', () => {
   it('loads what it saved', async () => {
     const { store } = await freshStore();
     await store.save('k', recording);
-    expect(await store.load('k')).toEqual(recording);
+    expect(await store.load('k', [])).toEqual(recording);
   });
 
   it('misses on an absent file', async () => {
     const { store } = await freshStore();
-    expect(await store.load('absent')).toBeUndefined();
+    expect(await store.load('absent', [])).toBeUndefined();
   });
 
   it.each([
     ['not json', 'nope'],
-    ['another version', JSON.stringify({ ...recording, version: 2 })],
+    ['another version', JSON.stringify({ ...recording, version: 1 })],
     ['a missing field', JSON.stringify({ ...recording, endUrl: undefined })],
     ['a request with a non-string header', JSON.stringify({ ...recording, requests: [{ ...recording.requests[0], headers: { a: 1 } }] })],
     ['a request with a fractional status', JSON.stringify({ ...recording, requests: [{ ...recording.requests[0], status: 1.5 }] })],
@@ -75,7 +75,7 @@ describe('recordingStore', () => {
     const { dir, store } = await freshStore();
     await store.save('k', recording);
     await writeFile(join(dir, 'nested', 'k.json'), content);
-    expect(await store.load('k')).toBeUndefined();
+    expect(await store.load('k', [])).toBeUndefined();
   });
 
   it('removes a recording and leaves no temporary file behind', async () => {
@@ -83,13 +83,31 @@ describe('recordingStore', () => {
     await store.save('k', recording);
     expect(await readdir(join(dir, 'nested'))).toEqual(['k.json']);
     await store.remove('k');
-    expect(await store.load('k')).toBeUndefined();
+    expect(await store.load('k', [])).toBeUndefined();
     await expect(store.remove('k')).resolves.toBeUndefined();
   });
 
   it('writes pretty-printed JSON', async () => {
     const { dir, store } = await freshStore();
     await store.save('k', recording);
-    expect(await readFile(join(dir, 'nested', 'k.json'), 'utf8')).toContain('\n  "version": 1');
+    expect(await readFile(join(dir, 'nested', 'k.json'), 'utf8')).toContain('\n  "version": 2');
+  });
+});
+
+describe('parseRecording slots', () => {
+  const made = newRecording(origin, 'seed', [], `${origin}/`, ['/b', '/a']);
+
+  it('keeps the slots sorted', () => {
+    expect(made.slots).toEqual(['/a', '/b']);
+    expect(parseRecording(JSON.parse(JSON.stringify(made)), ['/b', '/a'])).toEqual(made);
+  });
+
+  it.each([[[]], [['/a']], [['/a', '/c']], [['/a', '/b', '/c']]])('misses when this call has slots %j', (slotPaths) => {
+    expect(parseRecording(JSON.parse(JSON.stringify(made)), slotPaths)).toBeUndefined();
+  });
+
+  it('misses on a file without slots', () => {
+    const { slots: _slots, ...withoutSlots } = made;
+    expect(parseRecording(withoutSlots, [])).toBeUndefined();
   });
 });

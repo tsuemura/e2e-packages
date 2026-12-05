@@ -101,7 +101,7 @@ describe('arrange without a recording', () => {
 
     await expect(t.arrange('seed')).resolves.toBe(actResult);
 
-    expect(await t.store.load(t.key)).toEqual(
+    expect(await t.store.load(t.key, [])).toEqual(
       newRecording(origin, 'seed', [{ ...post, headers: { 'content-type': 'application/json' } }], `${origin}/`),
     );
     expect(t.isRouting()).toBe(false);
@@ -203,7 +203,7 @@ describe('arrange with a recording', () => {
 
     await t.arrange('seed');
 
-    expect((await t.store.load(t.key))?.requests.map((request) => request.status)).toEqual([202]);
+    expect((await t.store.load(t.key, []))?.requests.map((request) => request.status)).toEqual([202]);
   });
 
   it('deletes a stale recording when the UI path made no request', async () => {
@@ -246,7 +246,7 @@ describe('modes and passthrough', () => {
 
     await t.arrange('seed');
 
-    expect(await t.store.load(t.key)).toEqual(recorded);
+    expect(await t.store.load(t.key, [])).toEqual(recorded);
   });
 
   it('read-only saves nothing on a miss', async () => {
@@ -263,7 +263,7 @@ describe('modes and passthrough', () => {
 
     expect(t.agent.act).toHaveBeenCalledTimes(1);
     expect(t.sent).toEqual([]);
-    expect(await t.store.load(t.key)).toEqual(recorded);
+    expect(await t.store.load(t.key, [])).toEqual(recorded);
   });
 
   it('calls act when there is no browser', async () => {

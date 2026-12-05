@@ -14,22 +14,38 @@ export type RecordedRequest = {
 };
 
 export type Recording = {
-  version: 1;
+  version: 2;
   instruction: string;
   origin: string;
+  /** The JSON Pointers of the `unique()` params this recording was made with, sorted. */
+  slots: string[];
+  /** Url and body hold a placeholder wherever a slot's value was. */
   requests: RecordedRequest[];
   /** Where the page was when the agent finished; replay lands here. */
   endUrl: string;
 };
 
-const version = 1;
+const version = 2;
+
+/** JSON with object keys sorted, so key order in `params` does not matter. */
+function canonicalJson(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(canonicalJson).join(',')}]`;
+  if (typeof value === 'object' && value !== null) {
+    const fields = Object.entries(value)
+      .filter(([, entry]) => entry !== undefined)
+      .toSorted(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+      .map(([key, entry]) => `${JSON.stringify(key)}:${canonicalJson(entry)}`);
+    return `{${fields.join(',')}}`;
+  }
+  return JSON.stringify(value) ?? 'null';
+}
 
 /**
  * No test identity on purpose: the same precondition in two tests shares one
- * recording.
+ * recording. `keyInput` is `parseParams(params).keyInput`.
  */
-export function recordingKey(origin: string, instruction: string, params: unknown): string {
-  const input = JSON.stringify([version, origin, instruction, params ?? null]);
+export function recordingKey(origin: string, instruction: string, keyInput: unknown): string {
+  const input = canonicalJson([version, origin, instruction, keyInput ?? null]);
   return createHash('sha256').update(input).digest('hex');
 }
 
@@ -90,15 +106,22 @@ function parseRequest(value: unknown): RecordedRequest | undefined {
   return request;
 }
 
-/** The one place a file's content becomes a `Recording`; anything unexpected is a miss. */
-export function parseRecording(value: unknown): Recording | undefined {
+/**
+ * The one place a file's content becomes a `Recording`; anything unexpected is
+ * a miss, including slots that differ from this call's, which the key rules out.
+ */
+export function parseRecording(value: unknown, slotPaths: readonly string[]): Recording | undefined {
   if (!isRecord(value) || value.version !== version) return undefined;
-  const { instruction, origin, requests, endUrl } = value;
+  const { instruction, origin, requests, endUrl, slots } = value;
+  const expected = slotPaths.toSorted();
+  if (!Array.isArray(slots) || slots.length !== expected.length || slots.some((slot, index) => slot !== expected[index])) {
+    return undefined;
+  }
   if (typeof instruction !== 'string' || typeof origin !== 'string' || typeof endUrl !== 'string') return undefined;
   if (!Array.isArray(requests)) return undefined;
   const parsed = requests.map(parseRequest);
   if (parsed.some((request) => request === undefined)) return undefined;
-  return { version, instruction, origin, requests: parsed as RecordedRequest[], endUrl };
+  return { version, instruction, origin, slots: expected, requests: parsed as RecordedRequest[], endUrl };
 }
 
 export function newRecording(
@@ -106,15 +129,16 @@ export function newRecording(
   instruction: string,
   requests: RecordedRequest[],
   endUrl: string,
+  slotPaths: readonly string[] = [],
 ): Recording {
-  return { version, instruction, origin, requests, endUrl };
+  return { version, instruction, origin, slots: slotPaths.toSorted(), requests, endUrl };
 }
 
 /** One JSON file per key under `dir`. */
 export function recordingStore(dir: string) {
   const fileOf = (key: string) => join(dir, `${key}.json`);
   return {
-    async load(key: string): Promise<Recording | undefined> {
+    async load(key: string, slotPaths: readonly string[]): Promise<Recording | undefined> {
       let text: string;
       try {
         text = await readFile(fileOf(key), 'utf8');
@@ -122,7 +146,7 @@ export function recordingStore(dir: string) {
         return undefined;
       }
       try {
-        return parseRecording(JSON.parse(text));
+        return parseRecording(JSON.parse(text), slotPaths);
       } catch {
         return undefined;
       }
