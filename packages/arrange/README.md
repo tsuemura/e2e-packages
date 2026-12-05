@@ -60,13 +60,35 @@ Acquiring `agent` needs a configured executor or model even when a replay would 
 
 ## What is stored
 
-One pretty-printed file per key, `<dir>/<hash>.json`, written atomically. The key is the SHA-256 of the format version, the page origin when `arrange` is called, the instruction, and `params`. It holds no test identity, so the same precondition in two tests shares one recording. A `params` value that differs on every run (`unique()`) never hits.
+One pretty-printed file per key, `<dir>/<hash>.json`, written atomically. The key is the SHA-256 of the format version, the page origin when `arrange` is called, the instruction, and `params`. It holds no test identity, so the same precondition in two tests shares one recording. A `unique()` param does not change the key, only where it sits does; see [Unique params](#unique-params).
 
-Each file holds the instruction, the origin, the end URL, and for every recorded request its method, URL, status, body, and headers.
+Each file holds the instruction, the origin, the end URL, the paths of the `unique()` params (`slots`), and for every recorded request its method, URL, status, body, and headers. Object key order in `params` does not change the key. A `Secret` param is part of the key by its name and purpose, and its value is never read.
 
 > **Warning: request bodies are stored as sent.** A login request body holds the password. Keep recordings out of git, for example with `.e2e/` in `.gitignore`, and do not share them.
 
 Headers that carry credentials or that a page cannot set are not stored: `cookie`, `authorization`, `content-length`, `host`, `connection`, `origin`, `referer`, `sec-*`, and any name containing `auth`, `token`, `key`, `secret`, `session`, `csrf`, or `xsrf`. A file with another `version` or an unexpected shape counts as a miss.
+
+## Unique params
+
+Mark a value that differs on every run with `unique()` from `e2e`. `arrange` records once and replays later runs with this run's value in place of the recorded one.
+
+```ts
+import { unique } from 'e2e';
+
+const name = `Ada ${Date.now()}`;
+await agent.arrange('register a user named {name}', { params: { name: unique(name) } });
+await expect(screen.getByText(name)).toBeVisible();
+```
+
+Each `unique()` value is a slot, found by its JSON Pointer in `params` (`/name`, `/user/email`, `/list/1`). The key hashes the params with each slot replaced by a marker, so the value does not matter but the set of slot paths does. When recording, every occurrence of a slot's value in a request URL, a request body, and the end URL becomes a placeholder, `{{param:/name}}`, that names the slot and how the value was spelled: as given, JSON-escaped, percent-encoded (`|uri`), or form-encoded with `+` for a space (`|form`). Replay fills each placeholder with this call's value in the same spelling. Header values are not templated.
+
+`arrange` saves nothing, still resolves through the UI path, and deletes a stale recording when:
+
+- a slot's value appears in no request URL or body, because replay would then create different data than the UI path did,
+- two slots have equal values, or one value is spelled inside another, or a value is shorter than 4 characters, because the text could not say which slot it holds,
+- a recorded URL or body already contains the text `{{param:`.
+
+A value that is not wrapped in `unique()` is part of the key and is recorded as is. A recording made with a fixed value replays that same value, so a second run can hit a unique constraint. Only `unique()` values are filled. Values the test did not mark, and values taken from responses, are not.
 
 ## Limits
 
