@@ -1,0 +1,7 @@
+node_modules/
+dist/
+*.tsbuildinfo
+*.tgz
+# e2e run output
+**/.e2e/results/
+**/.e2e/tmp/
