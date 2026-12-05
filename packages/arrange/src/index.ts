@@ -95,7 +95,12 @@ export function createArrange(deps: {
       if (replayed.ok) {
         // Reaching the goal is the only proof of a plan, so only here does the count go back to 0.
         if (mode === 'read-write' && (failures > 0 || lastFailure)) {
-          await store.save(key, newArrangeFile(origin, instruction, plan, 0)).catch(() => {});
+          // A held lock means another run is writing this key; the next run does the reset.
+          const release = await store.lock(key);
+          if (release) {
+            await store.save(key, newArrangeFile(origin, instruction, plan, 0)).catch(() => {});
+            await release();
+          }
         }
         return replayed.result;
       }
@@ -112,25 +117,32 @@ export function createArrange(deps: {
       return result;
     }
 
-    const recorder = await startRecording(browser, origin);
-    let result: Awaited<ReturnType<Arrange>>;
+    // One worker designs per key; a worker that finds it taken only arranges through the UI.
+    const release = await store.lock(key);
+    if (!release) return agent.act(instruction, options);
     try {
-      result = await agent.act(instruction, options);
-    } catch (error) {
-      await recorder.stop().catch(() => {});
-      throw error;
+      const recorder = await startRecording(browser, origin);
+      let result: Awaited<ReturnType<Arrange>>;
+      try {
+        result = await agent.act(instruction, options);
+      } catch (error) {
+        await recorder.stop().catch(() => {});
+        throw error;
+      }
+      const exchanges = await recorder.stop();
+      // The UI run already met the precondition, so nothing below may fail the test.
+      const designed = await step(`arrange (design plan): ${instruction}`, () =>
+        designFile({ browser, designer, instruction, params, startUrl, exchanges }),
+      );
+      const saved =
+        'plan' in designed
+          ? newArrangeFile(origin, instruction, designed.plan, failures, lastFailure)
+          : newArrangeFile(origin, instruction, null, failures + 1, designed.reason);
+      await store.save(key, saved).catch(() => {});
+      return result;
+    } finally {
+      await release();
     }
-    const exchanges = await recorder.stop();
-    // The UI run already met the precondition, so nothing below may fail the test.
-    const designed = await step(`arrange (design plan): ${instruction}`, () =>
-      designFile({ browser, designer, instruction, params, startUrl, exchanges }),
-    );
-    const saved =
-      'plan' in designed
-        ? newArrangeFile(origin, instruction, designed.plan, failures, lastFailure)
-        : newArrangeFile(origin, instruction, null, failures + 1, designed.reason);
-    await store.save(key, saved).catch(() => {});
-    return result;
   };
 }
 
