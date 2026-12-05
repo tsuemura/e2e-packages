@@ -6,17 +6,17 @@ import { web } from '@e2e-dev/web';
 /** Where the stub records each instruction it receives; `run.sh` reads it back. */
 export const receivedLog = join(import.meta.dirname, '.e2e', 'tmp', 'received.log');
 
-function findButton(node: ExecutorNode, name: string): ExecutorNode | undefined {
-  if (node.role === 'button' && node.name === name) return node;
+function findNode(node: ExecutorNode, role: string, name: string): ExecutorNode | undefined {
+  if (node.role === role && node.name === name) return node;
   for (const child of node.children ?? []) {
-    const found = findButton(child, name);
+    const found = findNode(child, role, name);
     if (found) return found;
   }
   return undefined;
 }
 
-// Calls no model: it records the instruction, then really clicks the button
-// the instruction names, so the page makes its own POST.
+// Calls no model: it records the instruction, types the `name` param into the
+// input when there is one, then really clicks the button, so the page makes its own POST.
 const stub: StepExecutor = {
   name: 'stub',
   version: '1',
@@ -25,8 +25,11 @@ const stub: StepExecutor = {
     mkdirSync(dirname(receivedLog), { recursive: true });
     appendFileSync(receivedLog, `${ctx.step.kind}: ${ctx.step.instruction}\n`);
     const { tree } = await ctx.observe({ tree: true });
-    const button = tree && findButton(tree, 'Add item');
+    const button = tree && findNode(tree, 'button', 'Add item');
     if (!button) return { status: 'failed', summary: 'stub found no Add item button' };
+    const name = ctx.step.params?.name;
+    const input = tree && findNode(tree, 'textbox', 'Item name');
+    if (typeof name === 'string' && input) await ctx.actions.type({ id: input.id }, name);
     await ctx.actions.tap({ id: button.id });
     return { status: 'passed', summary: `stub ran ${ctx.step.instruction}` };
   },
