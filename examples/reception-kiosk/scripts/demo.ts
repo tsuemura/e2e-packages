@@ -1,7 +1,7 @@
-// The demo and its check. It starts the kiosk, runs the same test twice with two
-// different patient names, and asserts what each run did:
-//   run 1: no recording, so the executor works through the UI and arrange records the one POST.
-//   run 2: the recording exists, so arrange replays that POST and the executor never runs.
+// The demo and its check. It starts the kiosk and runs the same test several
+// times, each with a different patient name, and asserts what each run did:
+//   run 1: no plan yet, so the executor works through the UI and a designer model turns that run into a plan.
+//   later runs: the plan exists, so arrange replays it and the executor never runs.
 // Step durations come from e2e's own report.json, not from a timer around the CLI.
 import { spawn, type ChildProcess } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync, rmSync } from 'node:fs';
@@ -12,6 +12,7 @@ const arrangeDir = join(root, '.e2e', 'arrange');
 const actionLog = join(root, '.e2e', 'tmp', 'ui-actions.log');
 const reportFile = join(root, '.e2e', 'report.json');
 const modelMode = process.env.DEMO_AGENT === 'model';
+const runs = Number(process.env.DEMO_RUNS ?? 3);
 
 interface ReportStep {
   api: string;
@@ -19,8 +20,9 @@ interface ReportStep {
   parent?: number;
   durationMs: number;
 }
-interface Recording {
-  requests: { method: string; url: string; status: number; body?: string }[];
+interface ArrangeFile {
+  plan: unknown;
+  failures: number;
 }
 
 const failures: string[] = [];
@@ -67,54 +69,70 @@ function runTest(port: number, name: string): Promise<number> {
   return new Promise((resolve) => child.once('exit', (code) => resolve(code ?? 1)));
 }
 
-/** The step that did the arrange work: the agent.act of the UI path, or the network replay step. */
-function arrangeStep() {
+/** The top-level steps of the one test, by what they did. */
+function topSteps() {
   const report = JSON.parse(readFileSync(reportFile, 'utf8')) as {
     run: { results: { attempts: { steps: ReportStep[] }[] }[] };
   };
-  const steps = report.run.results[0]?.attempts[0]?.steps ?? [];
-  return steps.find((step) => step.parent === undefined && (step.api === 'agent.act' || step.label.startsWith('arrange (network replay)')));
+  const steps = (report.run.results[0]?.attempts[0]?.steps ?? []).filter((step) => step.parent === undefined);
+  return {
+    act: steps.find((step) => step.api === 'agent.act'),
+    design: steps.find((step) => step.label.startsWith('arrange (design plan)')),
+    replay: steps.find((step) => step.label.startsWith('arrange (network replay)')),
+  };
 }
 
-const recordings = () => (existsSync(arrangeDir) ? readdirSync(arrangeDir).filter((file) => file.endsWith('.json')) : []);
+const planFiles = () => (existsSync(arrangeDir) ? readdirSync(arrangeDir).filter((file) => file.endsWith('.json')) : []);
 const uiActions = () => (existsSync(actionLog) ? readFileSync(actionLog, 'utf8').trim().split('\n').map(Number) : []);
 
 const server = await startServer();
+const rows: { name: string; path: string; actionsCount: string; arrangeMs: number | undefined; designMs: number | undefined }[] = [];
+let designedPlan: unknown;
 try {
   rmSync(arrangeDir, { recursive: true, force: true });
   await fetch(`http://127.0.0.1:${server.port}/__reset`, { method: 'POST' });
-  const [firstName, secondName] = [randomName(), randomName()];
+  const names = Array.from({ length: runs }, randomName);
 
-  console.log(`\n== run 1: no recording, patient "${firstName}"`);
-  const code1 = await runTest(server.port, firstName);
-  const actions = uiActions();
-  const step1 = arrangeStep();
-  check('run 1 passed', code1 === 0, `exit ${code1}`);
-  if (!modelMode) check('run 1: the scripted executor ran once', actions.length === 1 && (actions[0] ?? 0) > 0, `log: ${actions}`);
-  check('run 1: one state-changing request reached the server', server.requests.length === 1 && server.requests[0] === 'POST /api/receptions 201', server.requests.join(', '));
-  const [file] = recordings();
-  const recordingText = file ? readFileSync(join(arrangeDir, file), 'utf8') : '';
-  check('run 1: one recording exists', recordings().length === 1);
-  check('run 1: the recording holds a {{param:/name placeholder', recordingText.includes('{{param:/name'));
-  check('run 1: the recording does not hold the name', recordingText !== '' && !recordingText.includes(firstName));
-  check('run 1: the report has an agent.act step', step1?.api === 'agent.act', step1?.api);
+  for (const [index, name] of names.entries()) {
+    const before = server.requests.length;
+    console.log(
+      index === 0
+        ? `\n== run 1: no plan, patient "${name}" (the designer model is asked once)`
+        : `\n== run ${index + 1}: plan kept, server not reset, patient "${name}"`,
+    );
+    const code = await runTest(server.port, name);
+    const { act, design, replay } = topSteps();
+    const sent = server.requests.slice(before);
+    const n = `run ${index + 1}`;
+    check(`${n} passed`, code === 0, `exit ${code}`);
 
-  const before = server.requests.length;
-  console.log(`\n== run 2: recording kept, server not reset, patient "${secondName}"`);
-  const code2 = await runTest(server.port, secondName);
-  const step2 = arrangeStep();
-  const sent = server.requests.slice(before);
-  check('run 2 passed', code2 === 0, `exit ${code2}`);
-  check('run 2: the scripted executor did not run', uiActions().length === 0);
-  check('run 2: one more state-changing request reached the server, answered 201', sent.length === 1 && sent[0] === 'POST /api/receptions 201', sent.join(', '));
-  check('run 2: the report has a network replay step', step2?.label.startsWith('arrange (network replay)') === true, step2?.label);
+    if (index === 0) {
+      const actions = uiActions();
+      if (!modelMode) check(`${n}: the scripted executor ran once`, actions.length === 1 && (actions[0] ?? 0) > 0, `log: ${actions}`);
+      check(`${n}: one state-changing request reached the server`, sent.length === 1 && sent[0] === 'POST /api/receptions 201', sent.join(', '));
+      check(`${n}: the report has an agent.act step and a design step`, act !== undefined && design !== undefined);
+      const [file] = planFiles();
+      const text = file ? readFileSync(join(arrangeDir, file), 'utf8') : '';
+      const saved = text ? (JSON.parse(text) as ArrangeFile) : undefined;
+      check(`${n}: a plan was saved`, saved?.plan != null, saved ? `failures: ${saved.failures}` : 'no file');
+      check(`${n}: the plan holds a {{param: placeholder and not the name`, text.includes('{{param:') && !text.includes(name));
+      designedPlan = saved?.plan;
+      rows.push({ name, path: 'UI run + design', actionsCount: modelMode ? 'n/a' : String(actions[0] ?? 'n/a'), arrangeMs: act?.durationMs, designMs: design?.durationMs });
+    } else {
+      check(`${n}: the scripted executor did not run`, uiActions().length === 0);
+      check(`${n}: one more state-changing request reached the server, answered 201`, sent.length === 1 && sent[0] === 'POST /api/receptions 201', sent.join(', '));
+      check(`${n}: the report has a network replay step and no agent.act step`, replay !== undefined && act === undefined, replay?.label);
+      rows.push({ name, path: 'replay', actionsCount: '0', arrangeMs: replay?.durationMs, designMs: undefined });
+    }
+  }
 
-  const replayed = file ? (JSON.parse(recordingText) as Recording).requests.length : 0;
+  console.log('\n== the designed plan');
+  console.log(JSON.stringify(designedPlan, null, 2));
   console.log('\n== summary (one measurement, scripted executor)');
-  console.log(`   UI actions in run 1:            ${modelMode ? 'not counted for a model agent' : (actions[0] ?? 'n/a')}`);
-  console.log(`   requests replayed in run 2:     ${sent.length} of ${replayed} recorded`);
-  console.log(`   arrange step, run 1 (UI path):  ${step1?.durationMs ?? 'n/a'} ms`);
-  console.log(`   arrange step, run 2 (replay):   ${step2?.durationMs ?? 'n/a'} ms`);
+  for (const [index, row] of rows.entries()) {
+    const design = row.designMs === undefined ? '' : `, design ${row.designMs} ms`;
+    console.log(`   run ${index + 1}  ${row.path.padEnd(15)} "${row.name}"  UI actions ${row.actionsCount.padStart(3)}  arrange ${row.arrangeMs ?? 'n/a'} ms${design}`);
+  }
   console.log('   A scripted executor taps much faster than a model-driven agent, so a real agent saves more than this.');
 } finally {
   server.child.kill();

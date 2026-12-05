@@ -187,7 +187,7 @@ async function confirm() {
     }),
   });
   if (response.status === 201) {
-    location.href = '/ticket';
+    location.href = `/ticket/${(await response.json()).number}`;
     return;
   }
   state.error = response.status === 409 ? 'This patient is already checked in.' : 'Check-in failed. Please ask the front desk.';

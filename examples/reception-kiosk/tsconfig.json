@@ -3,7 +3,10 @@
   "compilerOptions": {
     "noEmit": true,
     // The package resolves to dist, which a typecheck before `pnpm build` does not have.
-    "paths": { "e2e-arrange": ["../../packages/arrange/src/index.ts"] }
+    "paths": {
+      "e2e-arrange": ["../../packages/arrange/src/index.ts"],
+      "e2e-arrange/ai": ["../../packages/arrange/src/ai.ts"]
+    }
   },
   "include": ["*.ts", "tests/**/*.ts", "scripts/**/*.ts"],
   "exclude": ["node_modules"]

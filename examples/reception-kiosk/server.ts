@@ -1,8 +1,9 @@
 // The kiosk's backend: static files, one state-changing endpoint, and a ticket page
-// rendered from a GET. The ticket lives at /ticket, not /ticket/<number>, and the
-// reception cookie picks the reception: a recording replays its end URL as recorded,
-// so a number in that URL would show the first run's patient to every later run. Receptions live in memory. Each state-changing request is
-// logged to stdout as `<METHOD> <path> <status>` so the demo script can count them.
+// rendered from a GET. The POST answers the reception number and the ticket lives at
+// /ticket/<number>, so the page an agent ends on holds a server-issued id. A plan
+// designed from that run opens the ticket with the number the replayed POST returns.
+// Receptions live in memory. Each state-changing request is logged to stdout as
+// `<METHOD> <path> <status>` so the demo script can count them.
 import { readFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { join } from 'node:path';
@@ -95,13 +96,13 @@ const server = createServer(async (request, response) => {
   };
 
   const asset = request.method === 'GET' ? staticFiles[url.pathname] : undefined;
-  const cookie = /(?:^|; )reception=(\d+)/.exec(request.headers.cookie ?? '');
+  const ticketNumber = request.method === 'GET' ? /^\/ticket\/(\d+)$/.exec(url.pathname)?.[1] : undefined;
   if (asset) {
     answer(200, asset.type, readFileSync(join(publicDir, asset.file)));
-  } else if (route === 'GET /ticket') {
-    const reception = receptions.find(({ number }) => number === Number(cookie?.[1]));
+  } else if (ticketNumber) {
+    const reception = receptions.find(({ number }) => number === Number(ticketNumber));
     if (reception) answer(200, 'text/html; charset=utf-8', ticketPage(reception));
-    else answer(404, 'text/plain', 'No reception checked in on this kiosk');
+    else answer(404, 'text/plain', 'No such reception');
   } else if (route === 'POST /api/receptions') {
     const body = await readJson(request).catch(() => null);
     const input = (body ?? {}) as Record<string, unknown>;
@@ -119,9 +120,7 @@ const server = createServer(async (request, response) => {
         department: departments[mainSymptom],
       };
       receptions.push(reception);
-      answer(201, 'application/json', JSON.stringify({ number: reception.number }), {
-        'set-cookie': `reception=${reception.number}; Path=/; HttpOnly; SameSite=Lax`,
-      });
+      answer(201, 'application/json', JSON.stringify({ number: reception.number }));
     }
   } else if (route === 'POST /__reset') {
     receptions = [];

@@ -6,9 +6,10 @@ import { scriptedCheckIn } from './scripted-executor.ts';
 const maxSteps = 60;
 
 // The model path needs `ai` and the credentials of the gateway, and has not been run here.
+// DEMO_MODEL is the designer's model, not this one.
 const agent =
   process.env.DEMO_AGENT === 'model'
-    ? { model: (await import('ai')).gateway(process.env.DEMO_MODEL ?? 'openai/gpt-6-luna-fast'), maxSteps }
+    ? { model: (await import('ai')).gateway(process.env.DEMO_AGENT_MODEL ?? 'openai/gpt-6-luna-fast'), maxSteps }
     : { executor: scriptedCheckIn, maxSteps };
 
 export default {
