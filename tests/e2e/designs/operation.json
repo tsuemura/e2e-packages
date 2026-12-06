@@ -1,0 +1,5 @@
+{
+  "steps": [{ "operation": "seedItem", "input": { "name": "{{param:name}}" }, "capture": { "id": "/id" } }],
+  "open": "/items/{{capture:id}}",
+  "goal": { "url": "/items/{{capture:id}}", "texts": ["Item {{capture:id}}", "{{param:name}}"] }
+}

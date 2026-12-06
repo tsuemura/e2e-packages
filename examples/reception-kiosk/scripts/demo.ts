@@ -79,7 +79,7 @@ function topSteps() {
   return {
     act: steps.find((step) => step.api === 'agent.act'),
     design: steps.find((step) => step.label === 'design plan'),
-    replay: steps.find((step) => step.label === 'network replay'),
+    replay: steps.find((step) => step.label === 'replay plan'),
   };
 }
 
@@ -122,7 +122,7 @@ try {
     } else {
       check(`${n}: the scripted executor did not run`, uiActions().length === 0);
       check(`${n}: one more state-changing request reached the server, answered 201`, sent.length === 1 && sent[0] === 'POST /api/receptions 201', sent.join(', '));
-      check(`${n}: the report has a network replay step and no agent.act step`, replay !== undefined && act === undefined, replay?.label);
+      check(`${n}: the report has a replay step and no agent.act step`, replay !== undefined && act === undefined, replay?.label);
       rows.push({ name, path: 'replay', actionsCount: '0', arrangeMs: replay?.durationMs, designMs: undefined });
     }
   }

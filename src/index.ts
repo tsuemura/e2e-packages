@@ -3,6 +3,7 @@ import type { Agent, TestAPI } from 'e2e';
 import type { ArrangeBrowser } from './browser.ts';
 import { inconsistencyWithRun } from './check.ts';
 import { designPlan, type Designer } from './design.ts';
+import type { Operations } from './operations.ts';
 import { paramValues, parseParams } from './params.ts';
 import { startRecording, type Exchange } from './record.ts';
 import { readPageState, replayPlan } from './replay.ts';
@@ -10,7 +11,8 @@ import type { Plan } from './plan.ts';
 import { arrangeKey, arrangeStore, maxFailures, newArrangeFile } from './store.ts';
 
 export type { Designer } from './design.ts';
-export type { Plan, PlanStep } from './plan.ts';
+export type { Operation, Operations } from './operations.ts';
+export type { HttpStep, JsonValue, OperationStep, Plan, PlanStep } from './plan.ts';
 
 /** Same signature as `agent.act`, typed from it so the two cannot drift. */
 export type Arrange = Agent['act'];
@@ -26,6 +28,12 @@ export interface ArrangeOptions {
    * plans it finds and is a plain `agent.act` otherwise. `aiDesigner` from `e2e-arrange/ai` makes one from an AI SDK model.
    */
   designer?: Designer;
+  /**
+   * Other ways to create test data than a request from the page, by name: a
+   * seed script, a query, a factory. The designer sees them next to the run's
+   * requests and may use them as steps of a plan.
+   */
+  operations?: Operations;
   /**
    * What the app is, for the plan's key. Defaults to the page's origin, port
    * included, so an app served on another port or URL each run never finds
@@ -89,6 +97,7 @@ export function createArrange(deps: {
 }): Arrange {
   const { agent, browser, step } = deps;
   const designer = deps.options?.designer;
+  const operations = deps.options?.operations ?? {};
   const mode = modeFromEnv() ?? deps.options?.mode ?? (process.env.CI ? 'read-only' : 'read-write');
   const store = arrangeStore(resolve(process.cwd(), deps.options?.dir ?? '.e2e/arrange'));
 
@@ -114,8 +123,8 @@ export function createArrange(deps: {
     const { plan } = file;
     let { failures, lastFailure } = file;
     if (plan) {
-      const replayed = await step('network replay', () =>
-        replayPlan(page, origin, plan, params, deps.goalWaitMs),
+      const replayed = await step('replay plan', () =>
+        replayPlan(page, origin, plan, params, operations, deps.goalWaitMs),
       );
       if (replayed.ok) {
         // Reaching the goal is the only proof of a plan, so only here does the count go back to 0.
@@ -150,7 +159,7 @@ export function createArrange(deps: {
     const exchanges = await recorder.stop();
     // The UI run already met the precondition, so nothing below may fail the test.
     const designed = await step('design plan', () =>
-      designFile({ browser: page, designer, instruction, params, startUrl, exchanges }),
+      designFile({ browser: page, designer, operations, instruction, params, startUrl, exchanges }),
     );
     const saved =
       'plan' in designed
@@ -167,12 +176,13 @@ type Designed = { plan: Plan } | { reason: string };
 async function designFile(input: {
   browser: ArrangeBrowser;
   designer: Designer;
+  operations: Operations;
   instruction: string;
   params: Readonly<Record<string, string>>;
   startUrl: string;
   exchanges: readonly Exchange[];
 }): Promise<Designed> {
-  const { browser, designer, instruction, params, startUrl, exchanges } = input;
+  const { browser, designer, operations, instruction, params, startUrl, exchanges } = input;
   try {
     const end = await readPageState(browser);
     const { pathname, search } = new URL(startUrl);
@@ -182,9 +192,10 @@ async function designFile(input: {
       startPath: `${pathname}${search}`,
       exchanges,
       end,
+      operations,
     });
     // Why before saving: a wrong design costs a failed replay later, and the run it came from can tell now.
-    const reason = inconsistencyWithRun(plan, params, exchanges, end);
+    const reason = inconsistencyWithRun(plan, params, exchanges, end, Object.keys(operations));
     return reason === undefined ? { plan } : { reason: `design: ${reason}` };
   } catch (error) {
     // A designer that throws or answers rubbish is a failed design, not a failed test.

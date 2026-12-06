@@ -35,6 +35,45 @@ const plan: Plan = {
   goal: { url: '/ticket/{{capture:number}}', texts: ['Reception number {{capture:number}}', '{{param:name}}'] },
 };
 
+// The same data through a registered operation: the run cannot tell what number it would issue.
+const seeded: Plan = {
+  steps: [{ operation: 'seedReception', input: { name: '{{param:name}}' }, capture: { number: '/number' } }],
+  open: '/ticket/{{capture:number}}',
+  goal: { url: '/ticket/{{capture:number}}', texts: ['Reception number {{capture:number}}', '{{param:name}}'] },
+};
+
+describe('inconsistencyWithRun with an operation', () => {
+  it('accepts a registered operation and leaves what depends on its capture to the first replay', () => {
+    expect(inconsistencyWithRun(seeded, params, exchanges, end, ['seedReception'])).toBeUndefined();
+  });
+
+  it('names an operation nobody registered', () => {
+    expect(inconsistencyWithRun(seeded, params, exchanges, end, [])).toMatch(/seedReception.*not registered/);
+  });
+
+  it('still checks the goal texts that need no capture of an operation', () => {
+    const wrong = { ...seeded, goal: { ...seeded.goal, texts: ['Cardiology'] } };
+    expect(inconsistencyWithRun(wrong, params, exchanges, end, ['seedReception'])).toMatch(/Cardiology/);
+  });
+
+  it('names a param in the input that the run did not have', () => {
+    const wrong: Plan = { ...seeded, steps: [{ operation: 'seedReception', input: { name: '{{param:nobody}}' } }] };
+    expect(inconsistencyWithRun(wrong, params, exchanges, end, ['seedReception'])).toMatch(/nobody/);
+  });
+
+  it('skips a request whose url needs a capture of an operation, and checks the requests it can', () => {
+    const mixed: Plan = {
+      ...seeded,
+      steps: [
+        ...seeded.steps,
+        { method: 'POST', url: '/api/receptions/{{capture:number}}/notes', expectStatus: 201 },
+        { method: 'DELETE', url: '/api/receptions', expectStatus: 204 },
+      ],
+    };
+    expect(inconsistencyWithRun(mixed, params, exchanges, end, ['seedReception'])).toMatch(/step 3 .*matches no request/);
+  });
+});
+
 describe('inconsistencyWithRun', () => {
   it('accepts a plan that describes the run', () => {
     expect(inconsistencyWithRun(plan, params, exchanges, end)).toBeUndefined();

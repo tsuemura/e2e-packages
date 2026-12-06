@@ -51,8 +51,19 @@ describe('parsePlan', () => {
     ['a credential header', { ...valid, steps: [{ ...step, headers: { authorization: 'Bearer x' } }] }],
     ['a capture without a pointer', { ...valid, steps: [{ ...step, capture: { id: 'id' } }] }],
     ['a body that is not JSON', { ...valid, steps: [{ ...step, body: () => 1 }] }],
+    ['an operation without a name', { ...valid, steps: [{ operation: '' }] }],
+    ['a step that is both a request and an operation', { ...valid, steps: [{ ...step, operation: 'seed' }] }],
+    ['an operation input that is not JSON', { ...valid, steps: [{ operation: 'seed', input: () => 1 }] }],
+    ['an operation capture without a pointer', { ...valid, steps: [{ operation: 'seed', capture: { id: 'id' } }] }],
   ])('rejects %s', (_name, value) => {
     expect(() => parsePlan(value)).toThrow();
+  });
+});
+
+describe('parsePlan with an operation step', () => {
+  it('keeps the name, the input, and the capture, next to a request', () => {
+    const seed = { operation: 'seedItem', input: { name: '{{param:name}}' }, capture: { id: '/id' } };
+    expect(parsePlan({ ...valid, steps: [seed, step] }).steps).toEqual([seed, step]);
   });
 });
 

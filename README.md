@@ -21,7 +21,7 @@ It needs `e2e` `>=0.26.0 <1` and a web target (`@e2e-dev/web`) in your config. T
 ## How it works
 
 1. **The UI run.** The first time, `arrange` runs `agent.act` and records every request the page makes to its own origin, with request and response bodies, and the page the run ended on (URL, title, text).
-2. **The design.** A model, the *designer*, reads that log and designs a *plan*: the smallest sequence of HTTP requests that leaves the server in the same state, the page to open afterwards, and a *goal* (the page's path and some texts it must show). Server-issued values, such as the id in `/ticket/1`, are captured from a response and used in later requests and in the page to open. Values you mark with `unique()` are placeholders. The plan is cached.
+2. **The design.** A model, the *designer*, reads that log and designs a *plan*: the smallest sequence of HTTP requests (or of [operations](#operations) you registered) that leaves the server in the same state, the page to open afterwards, and a *goal* (the page's path and some texts it must show). Server-issued values, such as the id in `/ticket/1`, are captured from a response and used in later requests and in the page to open. Values you mark with `unique()` are placeholders. The plan is cached.
 3. **The check.** Before the plan is saved, it is checked against the run it came from, without a model: each step must match a recorded request with the same method, path, and status, its captures must resolve from the recorded response, and the goal must hold for the page the run ended on. A plan that contradicts its own run is not saved.
 4. **The replay.** Later runs send the plan's requests with `fetch` from the page, so the browser's own cookies apply. They open the plan's page and wait a few seconds for the goal. The replay resolves with `modelCalls: 0`.
 5. **The redesign.** When a replay does not reach the goal (a different status, a request that throws, a capture that finds nothing, or a goal that never shows), `arrange` goes back to the page it started on, counts the failure in memory, and runs the UI path again, which designs a new plan. Nothing is written until the UI run has succeeded, so if it throws, the old plan stays. A passing new design is saved with the count kept, not reset.
@@ -32,7 +32,7 @@ A key stops designing after two failures, and `arrange` is then a plain `agent.a
 
 ### In the run output and the report
 
-Each call is one step, `arrange: <instruction>`, with what it did inside: `network replay`, the `agent.act` of a UI run, and `design plan`. e2e's run output lists agent steps and the steps around them, so a UI run prints as `arrange: … > agent.act "…"`. A replay that reaches its goal prints no line, as any passed `test.step` without an agent step inside; it is in `.e2e/report.json`.
+Each call is one step, `arrange: <instruction>`, with what it did inside: `replay plan`, the `agent.act` of a UI run, and `design plan`. e2e's run output lists agent steps and the steps around them, so a UI run prints as `arrange: … > agent.act "…"`. A replay that reaches its goal prints no line, as any passed `test.step` without an agent step inside; it is in `.e2e/report.json`.
 
 e2e's token and cost totals count the agent only. The designer is your own function, so its call is not in them. A UI run resolves with the result of its `agent.act` as it is, so `modelCalls` there does not count the designer either. The `design plan` step in the report says that a design ran and how long it took.
 
@@ -70,6 +70,46 @@ Acquiring `agent` needs a configured executor or model even when a replay would 
 
 A `Designer` is `(prompt: string) => Promise<string>`: a model call, text in and text out. The package writes the prompt and parses the answer (the first `{` to the last `}`), so any model works. `aiDesigner(model)` from `e2e-arrange/ai` wraps `generateText` from the `ai` package. To use another client, write the function yourself; the main entry needs no `ai`.
 
+### Operations
+
+A request from the page is not the only way to create test data. If your project has a seed script, a factory, or a query you trust, register it as an *operation*. The designer then sees it next to the run's requests and may use it as a step, alone or mixed with requests:
+
+```ts
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+import { withArrange, type Operations } from 'e2e-arrange';
+
+const run = promisify(execFile);
+
+const operations: Operations = {
+  seedProjectWithIssue: {
+    description: 'Runs the seed script: creates a project with one open issue. Returns {"projectId": <number>, "issueNumber": <number>}.',
+    input: { project: 'the project name', title: 'the issue title' },
+    run: async (input) => {
+      const { project, title } = input as { project: unknown; title: unknown };
+      if (typeof project !== 'string' || typeof title !== 'string') throw new Error('project and title must be strings');
+      const { stdout } = await run('npm', ['run', '--silent', 'seed:issue', '--', project, title]);
+      return JSON.parse(stdout);
+    },
+  },
+};
+
+export const test = withArrange(base, { designer, operations });
+```
+
+A plan step that calls it looks like this, in place of a request:
+
+```json
+{ "operation": "seedProjectWithIssue", "input": { "project": "{{param:project}}", "title": "Login button is misaligned" }, "capture": { "projectId": "/projectId", "issueNumber": "/issueNumber" } }
+```
+
+- **The designer chooses.** It reads each operation's `description` and `input` as you wrote them, and picks per step between a request and an operation. Say in the description what the operation returns and when to prefer it. The UI run still happens the first time: the goal comes from the page it ends on.
+- **You write what runs.** A plan can only name a registered operation and fill its `input`. It cannot carry SQL or a command line of its own. A model wrote the input, so check it in `run`, and pass it to a command as arguments, not through a shell.
+- **`run` is called in the test process**, not in the page. The browser's cookies do not apply, so whose data it creates has to come from `input`.
+- **The value `run` resolves with can be captured from**, with the same JSON Pointers as a response. A throw fails the replay, and `arrange` falls back to the UI.
+- **The check before saving cannot vouch for an operation.** The UI run did not use it. The check confirms that the operation is registered and that its input has a value for every placeholder, and it leaves every request and goal part that needs one of its captures to the first replay. A plan that turns out wrong costs that one failed replay.
+- A plan that names an operation you have since removed fails its replay and is redesigned.
+
 ## Options
 
 `withArrange(test, options?)`
@@ -77,6 +117,7 @@ A `Designer` is `(prompt: string) => Promise<string>`: a model call, text in and
 | Option | Default | Meaning |
 | --- | --- | --- |
 | `designer` | none | The model that designs plans. Without one, `arrange` replays the plans it finds and is a plain `agent.act` otherwise. |
+| `operations` | none | Other ways to create test data than a request from the page, by name. See [Operations](#operations). |
 | `identity` | the page's origin | What the app is, for the plan's key. Set it when the app is not served on the same origin every run. See [Identity](#identity). |
 | `dir` | `.e2e/arrange` | Where plans live, resolved from the working directory (the project root when you run `e2e run` there). |
 | `mode` | `read-only` when `CI` is set, else `read-write` | `read-write` replays and designs. `read-only` replays, and never designs, writes, or counts a failure; it has plans to replay only where they were designed or [checked out](#sharing-plans). `off` always runs `agent.act`. |
@@ -183,7 +224,8 @@ Main entry:
 
 - `withArrange(test, options?)` returns `test` with an `agent` fixture typed as `Agent & { arrange: Agent['act'] }`.
 - `ArrangeOptions` and `ArrangeMode` are the types of `options` and `options.mode`.
-- `Designer` is the type of `options.designer`. `Plan` and `PlanStep` are the shape of a stored plan.
+- `Designer` is the type of `options.designer`. `Operation` and `Operations` are the types of `options.operations`.
+- `Plan` and `PlanStep` are the shape of a stored plan. A `PlanStep` is an `HttpStep` or an `OperationStep`.
 - `ArrangeAgent` is the agent type.
 - `addArrange(agent)` returns that agent from a plain `Agent`, with `arrange` as a plain alias of `act`. Use it for setups with no web target.
 - `Arrange` is the type of the `arrange` method, the same as `Agent['act']`.

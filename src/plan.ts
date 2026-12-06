@@ -2,7 +2,8 @@ import { recordableHeaders } from './headers.ts';
 
 export type JsonValue = string | number | boolean | null | JsonValue[] | { [key: string]: JsonValue };
 
-export interface PlanStep {
+/** One request, sent from the page. */
+export interface HttpStep {
   method: string;
   /** A same-origin path; may hold placeholders. */
   url: string;
@@ -12,6 +13,22 @@ export interface PlanStep {
   expectStatus: number;
   /** Name to JSON Pointer into this step's JSON response. */
   capture?: Record<string, string>;
+}
+
+/** One call of an operation the test registered, run in the test process. */
+export interface OperationStep {
+  /** A key of the `operations` option. */
+  operation: string;
+  /** Filled like a JSON body, then passed to the operation's `run`. */
+  input?: JsonValue;
+  /** Name to JSON Pointer into the value `run` resolved with. */
+  capture?: Record<string, string>;
+}
+
+export type PlanStep = HttpStep | OperationStep;
+
+export function isOperationStep(step: PlanStep): step is OperationStep {
+  return 'operation' in step;
 }
 
 /**
@@ -56,9 +73,30 @@ function checkPath(value: unknown, what: string): string {
   return value;
 }
 
+function parseCapture(capture: unknown, what: string): Record<string, string> {
+  if (!isStringRecord(capture) || !Object.values(capture).every((pointer) => pointer.startsWith('/'))) {
+    throw new Error(`${what}.capture must map names to JSON Pointers starting with "/"`);
+  }
+  return capture;
+}
+
+function parseOperationStep(value: Record<string, unknown>, what: string): OperationStep {
+  const { operation, input, capture, method, url } = value;
+  if (typeof operation !== 'string' || operation === '') throw new Error(`${what}.operation must be a name`);
+  if (method !== undefined || url !== undefined) throw new Error(`${what} must be a request or an operation, not both`);
+  const step: OperationStep = { operation };
+  if (input !== undefined) {
+    if (!isJson(input)) throw new Error(`${what}.input must be JSON`);
+    step.input = input;
+  }
+  if (capture !== undefined) step.capture = parseCapture(capture, what);
+  return step;
+}
+
 function parseStep(value: unknown, index: number): PlanStep {
   const what = `steps[${index}]`;
   if (!isRecord(value)) throw new Error(`${what} must be an object`);
+  if (value.operation !== undefined) return parseOperationStep(value, what);
   const { method, url, headers, body, expectStatus, capture } = value;
   if (typeof method !== 'string' || !methods.has(method.toUpperCase())) {
     throw new Error(`${what}.method must be one of ${[...methods].join(', ')}`);
@@ -66,7 +104,7 @@ function parseStep(value: unknown, index: number): PlanStep {
   if (typeof expectStatus !== 'number' || !Number.isInteger(expectStatus) || expectStatus < 100 || expectStatus > 599) {
     throw new Error(`${what}.expectStatus must be an HTTP status`);
   }
-  const step: PlanStep = { method: method.toUpperCase(), url: checkPath(url, `${what}.url`), expectStatus };
+  const step: HttpStep = { method: method.toUpperCase(), url: checkPath(url, `${what}.url`), expectStatus };
   if (headers !== undefined) {
     if (!isStringRecord(headers)) throw new Error(`${what}.headers must map names to strings`);
     if (Object.keys(recordableHeaders(headers)).length !== Object.keys(headers).length) {
@@ -78,12 +116,7 @@ function parseStep(value: unknown, index: number): PlanStep {
     if (!isJson(body)) throw new Error(`${what}.body must be JSON`);
     step.body = body;
   }
-  if (capture !== undefined) {
-    if (!isStringRecord(capture) || !Object.values(capture).every((pointer) => pointer.startsWith('/'))) {
-      throw new Error(`${what}.capture must map names to JSON Pointers starting with "/"`);
-    }
-    step.capture = capture;
-  }
+  if (capture !== undefined) step.capture = parseCapture(capture, what);
   return step;
 }
 
@@ -129,10 +162,16 @@ export function fillText(text: string, vars: Vars, encode: (value: string) => st
   });
 }
 
+/** The names of the captures a text refers to. */
+export function captureNames(text: string): string[] {
+  return [...text.matchAll(placeholderPattern)].filter((match) => match[1] === 'capture').map((match) => match[2] ?? '');
+}
+
 /** A URL is filled with percent-encoded values. */
 export const fillUrl = (url: string, vars: Vars): string => fillText(url, vars, encodeURIComponent);
 
-function fillJson(value: JsonValue, vars: Vars): JsonValue {
+/** Fills every string inside a JSON value. */
+export function fillJson(value: JsonValue, vars: Vars): JsonValue {
   if (typeof value === 'string') return fillText(value, vars);
   if (Array.isArray(value)) return value.map((entry) => fillJson(entry, vars));
   if (typeof value === 'object' && value !== null) {
@@ -146,7 +185,7 @@ function headerValue(headers: Record<string, string> | undefined, name: string):
 }
 
 /** The request body as text, or `null` for none. A string body is percent-encoded only for a form content type. */
-export function fillBody(step: PlanStep, vars: Vars): string | null {
+export function fillBody(step: HttpStep, vars: Vars): string | null {
   const { body } = step;
   if (body === undefined || body === null) return null;
   if (typeof body !== 'string') return JSON.stringify(fillJson(body, vars));
@@ -169,11 +208,22 @@ export function capturePointer(document: unknown, pointer: string): string | und
 /** What the page shows: its path with query, and its text. */
 export type PageState = { path: string; text: string };
 
-/** The goal's filled url and texts against the page. Returns the first thing missing, or `undefined` when reached. */
-export function missingFromGoal(goal: Plan['goal'], vars: Vars, page: PageState): string | undefined {
-  const url = fillUrl(goal.url, vars);
-  if (page.path !== url) return `the page is at ${page.path}, not ${url}`;
-  for (const text of goal.texts) {
+/**
+ * The goal's filled url and texts against the page. Returns the first thing
+ * missing, or `undefined` when reached. `checkable` leaves out the parts it
+ * answers `false` for; the check of a design uses it for values it cannot know.
+ */
+export function missingFromGoal(
+  goal: Plan['goal'],
+  vars: Vars,
+  page: PageState,
+  checkable: (text: string) => boolean = () => true,
+): string | undefined {
+  if (checkable(goal.url)) {
+    const url = fillUrl(goal.url, vars);
+    if (page.path !== url) return `the page is at ${page.path}, not ${url}`;
+  }
+  for (const text of goal.texts.filter(checkable)) {
     const filled = fillText(text, vars);
     if (!page.text.includes(filled)) return `the page does not show "${filled}"`;
   }

@@ -4,7 +4,9 @@
 // /__reset?label=Product changes the word the item page uses, so a plan made
 // before it no longer reaches its goal. It logs every request so run.sh can
 // count them, and the answer status and body of each POST to /api/items in
-// bodies.log.
+// bodies.log. POST /__seed adds an item without the page; seed.ts calls it,
+// standing in for a seed script that writes to the app's store, and seeded.log
+// has one line per call.
 import { appendFileSync, mkdirSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { join } from 'node:path';
@@ -13,6 +15,7 @@ const tmp = join(import.meta.dirname, '.e2e', 'tmp');
 const requestLog = join(tmp, 'server.log');
 const bodyLog = join(tmp, 'bodies.log');
 const portFile = join(tmp, 'port');
+const seedLog = join(tmp, 'seeded.log');
 mkdirSync(tmp, { recursive: true });
 
 let items: string[] = [];
@@ -64,6 +67,16 @@ const server = createServer((request, response) => {
         response.writeHead(status, { 'content-type': 'application/json' });
         response.end(answer);
       }, 300);
+    });
+  } else if (route === 'POST /__seed') {
+    let body = '';
+    request.on('data', (chunk) => (body += chunk));
+    request.on('end', () => {
+      const { name } = JSON.parse(body) as { name: string };
+      items.push(name);
+      appendFileSync(seedLog, `${name}\n`);
+      response.writeHead(201, { 'content-type': 'application/json' });
+      response.end(JSON.stringify({ id: items.length }));
     });
   } else if (route === 'POST /__reset') {
     items = [];

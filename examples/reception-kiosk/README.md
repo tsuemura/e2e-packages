@@ -29,12 +29,12 @@ The designer in `designer.ts` runs `claude -p --model sonnet --tools ""` and sen
 
 ## Read the output
 
-Each `ok` line is an assertion. Run 1 checks that the scripted executor ran, that exactly one state-changing request reached the server, that the report has an `agent.act` step and a design step, and that a plan was saved with a `{{param:` placeholder and without the patient's name. Later runs check that the executor did not run, that exactly one more request reached the server and was answered 201, and that the report shows a network replay step and no `agent.act` step.
+Each `ok` line is an assertion. Run 1 checks that the scripted executor ran, that exactly one state-changing request reached the server, that the report has an `agent.act` step and a design step, and that a plan was saved with a `{{param:` placeholder and without the patient's name. Later runs check that the executor did not run, that exactly one more request reached the server and was answered 201, and that the report shows a replay step and no `agent.act` step.
 
 After the checks the demo prints the plan the designer made, then a summary:
 
 - the number of UI actions the scripted executor performed in run 1,
-- the duration of the arrange step in each run, read from `.e2e/report.json`: the `agent.act` step of run 1 and the `network replay` step of later runs, both inside the `arrange: <instruction>` step,
+- the duration of the arrange step in each run, read from `.e2e/report.json`: the `agent.act` step of run 1 and the `replay plan` step of later runs, both inside the `arrange: <instruction>` step,
 - the duration of the design step, which is the designer model's time.
 
 These durations are one measurement with a scripted executor, not a benchmark. The scripted executor taps far faster than a model-driven agent, which waits for a model response between its actions. The time `arrange` saves with a real agent is therefore larger than the numbers printed here. That is not measured in this demo. The designer's time is paid once per plan.

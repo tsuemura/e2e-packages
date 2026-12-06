@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { unique, type ActResult, type Agent } from 'e2e';
 import { describe, expect, it, vi } from 'vitest';
 import type { ArrangeBrowser, InterceptedRoute } from '../../src/browser.ts';
-import { createArrange, type ArrangeMode } from '../../src/index.ts';
+import { createArrange, type ArrangeMode, type Operations } from '../../src/index.ts';
 import { parseParams } from '../../src/params.ts';
 import type { Plan } from '../../src/plan.ts';
 import { arrangeKey, arrangeStore, newArrangeFile } from '../../src/store.ts';
@@ -116,6 +116,7 @@ async function setup(
     noDesigner?: boolean;
     identity?: string;
     designed?: unknown;
+    operations?: Operations;
     textOf?: Parameters<typeof fakeBrowser>[0]['textOf'];
     send?: Parameters<typeof fakeBrowser>[0]['send'];
   } = {},
@@ -141,6 +142,7 @@ async function setup(
       mode: options.mode ?? 'read-write',
       ...(!options.noDesigner && { designer }),
       ...(options.identity && { identity: options.identity }),
+      ...(options.operations && { operations: options.operations }),
     },
     goalWaitMs: 30,
   });
@@ -311,7 +313,7 @@ describe('arrange with a cached plan', () => {
     expect(t.agent.act).not.toHaveBeenCalled();
     expect(t.designer).not.toHaveBeenCalled();
     expect(result).toMatchObject({ modelCalls: 0, actions: 0 });
-    expect(t.steps).toEqual([`arrange: ${instruction}`, 'network replay']);
+    expect(t.steps).toEqual([`arrange: ${instruction}`, 'replay plan']);
   });
 
   it('waits for a page that renders late', async () => {
@@ -553,6 +555,110 @@ describe('modes and passthrough', () => {
     expect(t.agent.act).toHaveBeenCalledTimes(1);
     expect(t.isRouting()).toBe(false);
     expect(await t.files()).toEqual([]);
+  });
+});
+
+// The same item through a seed script instead of the page's POST.
+const seededPlan: Plan = {
+  steps: [{ operation: 'seedItem', input: { name: '{{param:name}}' }, capture: { id: '/id' } }],
+  open: '/items/{{capture:id}}',
+  goal: { url: '/items/{{capture:id}}', texts: ['Item {{capture:id}}', '{{param:name}}'] },
+};
+
+function seedItem(run: (input: unknown) => unknown = () => ({ id: 5 })) {
+  const calls: unknown[] = [];
+  const operations: Operations = {
+    seedItem: {
+      description: 'Creates an item straight in the store.',
+      input: { name: 'the item name' },
+      run: (input) => {
+        calls.push(input);
+        return run(input);
+      },
+    },
+  };
+  return { operations, calls };
+}
+
+describe('arrange with operations', () => {
+  it('shows the designer the operations and saves a plan that calls one', async () => {
+    const { operations, calls } = seedItem();
+    const t = await setup({ operations, designed: seededPlan });
+    t.uiRunCreates('Ada', 1);
+
+    await t.arrange(instruction, withName('Ada'));
+
+    const prompt = t.designer.mock.calls[0]?.[0] ?? '';
+    expect(prompt).toContain('seedItem');
+    expect(prompt).toContain('Creates an item straight in the store.');
+    expect(prompt).toContain('the item name');
+    expect(await t.store.load(t.keyFor())).toEqual(newArrangeFile(origin, instruction, seededPlan, 0));
+    expect(calls).toEqual([]);
+  });
+
+  it('does not mention operations to the designer when none are registered', async () => {
+    const t = await setup();
+    t.uiRunCreates('Ada', 1);
+
+    await t.arrange(instruction, withName('Ada'));
+
+    expect(t.designer.mock.calls[0]?.[0]).not.toContain('operation');
+  });
+
+  it('does not save a plan that calls an operation nobody registered', async () => {
+    const t = await setup({ designed: seededPlan });
+    t.uiRunCreates('Ada', 1);
+
+    await t.arrange(instruction, withName('Ada'));
+
+    expect(await t.store.load(t.keyFor())).toMatchObject({ plan: null, failures: 1 });
+  });
+
+  it('replays by running the operation with this run\'s value, sends no request, and opens the captured page', async () => {
+    const { operations, calls } = seedItem();
+    const t = await setup({ operations, textOf: (path) => (path === '/items/5' ? 'Item 5\nGrace' : '') });
+    await t.store.save(t.keyFor(), newArrangeFile(origin, instruction, seededPlan, 0));
+
+    const result = await t.arrange(instruction, withName('Grace'));
+
+    expect(calls).toEqual([{ name: 'Grace' }]);
+    expect(t.sent).toEqual([]);
+    expect(t.navigations).toEqual([`${origin}/items/5`]);
+    expect(t.agent.act).not.toHaveBeenCalled();
+    expect(result).toMatchObject({ modelCalls: 0, actions: 0 });
+  });
+
+  it('awaits an operation that answers later', async () => {
+    const { operations } = seedItem(async () => ({ id: 5 }));
+    const t = await setup({ operations, textOf: (path) => (path === '/items/5' ? 'Item 5\nGrace' : '') });
+    await t.store.save(t.keyFor(), newArrangeFile(origin, instruction, seededPlan, 0));
+
+    await t.arrange(instruction, withName('Grace'));
+
+    expect(t.agent.act).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['throws', () => { throw new Error('no database'); }, /operation seedItem.*no database/],
+    ['returns nothing to capture from', () => undefined, /nothing at \/id/],
+  ])('falls back to the UI when the operation %s', async (_name, run, reason) => {
+    const { operations } = seedItem(run);
+    const t = await setup({ operations, noDesigner: true });
+    await t.store.save(t.keyFor(), newArrangeFile(origin, instruction, seededPlan, 0));
+
+    await expect(t.arrange(instruction, withName('Grace'))).resolves.toBe(actResult);
+
+    expect(t.agent.act).toHaveBeenCalledTimes(1);
+    expect((await t.store.load(t.keyFor()))?.lastFailure).toMatch(reason);
+  });
+
+  it('falls back to the UI when the plan calls an operation that is no longer registered', async () => {
+    const t = await setup({ noDesigner: true });
+    await t.store.save(t.keyFor(), newArrangeFile(origin, instruction, seededPlan, 0));
+
+    await expect(t.arrange(instruction, withName('Grace'))).resolves.toBe(actResult);
+
+    expect((await t.store.load(t.keyFor()))?.lastFailure).toMatch(/seedItem.*not registered/);
   });
 });
 

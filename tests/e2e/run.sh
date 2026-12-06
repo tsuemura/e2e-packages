@@ -27,7 +27,7 @@ reset() {
   clear_logs
 }
 clear_logs() {
-  rm -f .e2e/tmp/received.log .e2e/tmp/bodies.log .e2e/tmp/designer.log .e2e/tmp/prompt.txt
+  rm -f .e2e/tmp/received.log .e2e/tmp/bodies.log .e2e/tmp/designer.log .e2e/tmp/prompt.txt .e2e/tmp/seeded.log
   : > .e2e/tmp/server.log
 }
 posts() { grep -c '^POST /api/items$' .e2e/tmp/server.log || true; }
@@ -134,5 +134,24 @@ E2E_ARRANGE=off ARRANGE_E2E_NAME="Gadget iota" ARRANGE_E2E_DESIGN=good.json $e2e
 ui_ran || fail "stub should have run"
 [ "$(designed)" = 0 ] || fail "designer should not have been asked"
 [ "$(cat "$planfile")" = "$before" ] || fail "the plan file should be untouched"
+
+echo "== run 10: a fresh store, the designer answers with a plan that calls the registered operation"
+rm -rf .e2e/arrange
+reset
+ARRANGE_E2E_NAME="Gadget kappa" ARRANGE_E2E_DESIGN=operation.json $e2e run arrange.e2e.ts
+ui_ran || fail "stub should have run"
+grep -q '"name": "seedItem"' .e2e/tmp/prompt.txt || fail "the prompt should list the operation"
+[ ! -e .e2e/tmp/seeded.log ] || fail "designing should not run the operation"
+plan_file
+grep -q '"operation": "seedItem"' "$planfile" || fail "the file should hold the operation step"
+grep -q '"failures": 0' "$planfile" || fail "failures should be 0"
+
+echo "== run 11: the plan is replayed by running the seed script, with no UI action and no request from the page"
+clear_logs
+ARRANGE_E2E_NAME="Gadget lambda" ARRANGE_E2E_DESIGN=operation.json $e2e run arrange.e2e.ts
+[ ! -e .e2e/tmp/received.log ] || fail "stub should not have run"
+[ "$(designed)" = 0 ] || fail "designer should not have been asked"
+[ "$(posts)" = 0 ] || fail "the page should not have posted"
+[ "$(cat .e2e/tmp/seeded.log)" = "Gadget lambda" ] || fail "the seed script should have run once with name lambda, saw: $(cat .e2e/tmp/seeded.log)"
 
 echo "e2e ok"
