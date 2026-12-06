@@ -20,7 +20,8 @@ export interface InterceptedRoute {
   };
   fetch(): Promise<UpstreamResponse>;
   fulfill(response: { status: number; headers: Record<string, string>; body: Uint8Array }): Promise<void>;
-  continue(): Promise<void>;
+  /** `headers` replaces every request header; `undefined` drops one. */
+  continue(overrides?: { headers?: Record<string, string | undefined> }): Promise<void>;
   fallback(): Promise<void>;
 }
 

@@ -1,5 +1,6 @@
 import type { ArrangeBrowser, InterceptedRoute } from './browser.ts';
-import { recordableHeaders } from './headers.ts';
+import type { Credentials } from './credentials.ts';
+import { credentialHeaders, recordableHeaders } from './headers.ts';
 
 /** How long no new request must arrive after the last answer before recording stops. */
 const quietMs = 100;
@@ -15,6 +16,8 @@ export type Exchange = {
   /** Path and query, relative to the origin. */
   path: string;
   headers: Record<string, string>;
+  /** Names of the credential headers the request carried. Their values are never kept. */
+  hiddenHeaders?: string[];
   /** As sent. A login body holds the password. */
   requestBody?: string;
   status: number;
@@ -34,15 +37,22 @@ export type Recorder = {
 
 /**
  * Records every request the page makes to `origin` until `stop`. Each one is
- * fetched and handed back unchanged, so the app cannot tell.
+ * fetched and handed back unchanged, so the app cannot tell. Why `credentials`
+ * is told of each request: this route answers it, so the watcher's own route
+ * never sees it.
  */
-export async function startRecording(browser: ArrangeBrowser, origin: string): Promise<Recorder> {
+export async function startRecording(
+  browser: ArrangeBrowser,
+  origin: string,
+  credentials?: Credentials,
+): Promise<Recorder> {
   const slots: (Exchange | undefined)[] = [];
   const inFlight: Promise<void>[] = [];
   const pattern = new RegExp(`^${escapeRegExp(origin)}/`);
 
   async function handle(route: InterceptedRoute, slot: number): Promise<void> {
     const { url, method, headers, postData } = route.request;
+    credentials?.note(url, headers);
     let upstream;
     try {
       upstream = await route.fetch();
@@ -65,6 +75,8 @@ export async function startRecording(browser: ArrangeBrowser, origin: string): P
       status: upstream.status,
       contentType,
     };
+    const hidden = Object.keys(credentialHeaders(headers));
+    if (hidden.length > 0) exchange.hiddenHeaders = hidden;
     if (postData !== undefined) exchange.requestBody = postData;
     if (readableTypes.test(contentType)) exchange.responseBody = new TextDecoder().decode(body).slice(0, maxBodyChars);
     slots[slot] = exchange;

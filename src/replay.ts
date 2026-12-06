@@ -1,5 +1,6 @@
 import type { ActResult } from 'e2e';
 import type { ArrangeBrowser } from './browser.ts';
+import { liveHeadersMarker, type Credentials } from './credentials.ts';
 import { findOperation, type Operations } from './operations.ts';
 import {
   capturePointer,
@@ -71,6 +72,13 @@ async function runOperation(
   }
 }
 
+export type ReplayContext = {
+  operations?: Operations;
+  /** What the page has sent so far; without it a step with `liveHeaders` cannot be replayed. */
+  credentials?: Credentials | undefined;
+  goalWaitMs?: number | undefined;
+};
+
 /**
  * Sends the plan's requests from the page, so the browser's own cookie jar
  * applies, runs its operations in this process, opens the plan's page, and
@@ -82,9 +90,9 @@ export async function replayPlan(
   origin: string,
   plan: Plan,
   params: Readonly<Record<string, string>>,
-  operations: Operations = {},
-  goalWaitMs = defaultGoalWaitMs,
+  context: ReplayContext = {},
 ): Promise<Replayed> {
+  const { operations = {}, credentials, goalWaitMs = defaultGoalWaitMs } = context;
   const capture: Record<string, string> = {};
   const vars: Vars = { param: params, capture };
   try {
@@ -96,10 +104,15 @@ export async function replayPlan(
         if ('reason' in ran) return { ok: false, reason: `step ${index + 1} ${ran.reason}` };
         answer = ran.value;
       } else {
+        const live = step.liveHeaders ?? [];
+        const unseen = live.find((name) => !credentials?.has(origin, name));
+        if (unseen !== undefined) {
+          return { ok: false, reason: `step ${index + 1} needs the header "${unseen}", which the page has not sent yet` };
+        }
         const { status, text } = await browser.evaluate(sendFromPage, {
           method: step.method,
           url: fillUrl(step.url, vars),
-          headers: step.headers ?? {},
+          headers: { ...step.headers, ...(live.length > 0 && { [liveHeadersMarker]: live.join(',') }) },
           body: fillBody(step, vars),
         });
         if (!statusMatches(step.expectStatus, status)) {

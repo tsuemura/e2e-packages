@@ -1,4 +1,4 @@
-import { recordableHeaders } from './headers.ts';
+import { isCredentialHeader, recordableHeaders } from './headers.ts';
 
 export type JsonValue = string | number | boolean | null | JsonValue[] | { [key: string]: JsonValue };
 
@@ -8,6 +8,11 @@ export interface HttpStep {
   /** A same-origin path; may hold placeholders. */
   url: string;
   headers?: Record<string, string>;
+  /**
+   * Names of credential headers, lower-cased. The plan holds no value: the
+   * replay sends each with the value the page itself last sent in this test.
+   */
+  liveHeaders?: string[];
   /** A JSON value is serialized after filling; a string is sent as is after filling. */
   body?: JsonValue | string | null;
   expectStatus: number;
@@ -97,7 +102,7 @@ function parseStep(value: unknown, index: number): PlanStep {
   const what = `steps[${index}]`;
   if (!isRecord(value)) throw new Error(`${what} must be an object`);
   if (value.operation !== undefined) return parseOperationStep(value, what);
-  const { method, url, headers, body, expectStatus, capture } = value;
+  const { method, url, headers, liveHeaders, body, expectStatus, capture } = value;
   if (typeof method !== 'string' || !methods.has(method.toUpperCase())) {
     throw new Error(`${what}.method must be one of ${[...methods].join(', ')}`);
   }
@@ -111,6 +116,12 @@ function parseStep(value: unknown, index: number): PlanStep {
       throw new Error(`${what}.headers must not hold credentials or headers a page cannot set`);
     }
     step.headers = headers;
+  }
+  if (liveHeaders !== undefined) {
+    if (!Array.isArray(liveHeaders) || !liveHeaders.every((name) => typeof name === 'string' && isCredentialHeader(name))) {
+      throw new Error(`${what}.liveHeaders must name credential headers the page sets itself`);
+    }
+    if (liveHeaders.length > 0) step.liveHeaders = liveHeaders.map((name: string) => name.toLowerCase());
   }
   if (body !== undefined) {
     if (!isJson(body)) throw new Error(`${what}.body must be JSON`);

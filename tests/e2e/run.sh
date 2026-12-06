@@ -154,4 +154,25 @@ ARRANGE_E2E_NAME="Gadget lambda" ARRANGE_E2E_DESIGN=operation.json $e2e run arra
 [ "$(posts)" = 0 ] || fail "the page should not have posted"
 [ "$(cat .e2e/tmp/seeded.log)" = "Gadget lambda" ] || fail "the seed script should have run once with name lambda, saw: $(cat .e2e/tmp/seeded.log)"
 
+echo "== run 12: the API asks for a token; the plan names the header and holds no value"
+rm -rf .e2e/arrange
+reset '?auth=bearer'
+ARRANGE_E2E_NAME="Gadget mu" ARRANGE_E2E_DESIGN=token.json $e2e run arrange.e2e.ts
+ui_ran || fail "stub should have run"
+[ "$(cat .e2e/tmp/bodies.log)" = '201 {"name":"Gadget mu"}' ] || fail "the page's own POST should have passed with its token, saw: $(cat .e2e/tmp/bodies.log)"
+grep -q '"hiddenHeaders"' .e2e/tmp/prompt.txt || fail "the prompt should say the request carried a credential header"
+if grep -q 'tok-' .e2e/tmp/prompt.txt; then fail "the prompt holds the token"; fi
+plan_file
+grep -q '"liveHeaders"' "$planfile" || fail "the file should hold the plan with liveHeaders"
+grep -q '"failures": 0' "$planfile" || fail "failures should be 0"
+if grep -q 'tok-' "$planfile"; then fail "the plan file holds the token"; fi
+
+echo "== run 13: the replay sends the token the page sent on load, and the API accepts it"
+clear_logs
+ARRANGE_E2E_NAME="Gadget nu" ARRANGE_E2E_DESIGN=token.json $e2e run arrange.e2e.ts
+[ ! -e .e2e/tmp/received.log ] || fail "stub should not have run"
+[ "$(designed)" = 0 ] || fail "designer should not have been asked"
+[ "$(cat .e2e/tmp/bodies.log)" = '201 {"name":"Gadget nu"}' ] || fail "replay should have been accepted with the token, saw: $(cat .e2e/tmp/bodies.log)"
+if grep -rq 'tok-' .e2e/arrange; then fail "the store holds the token"; fi
+
 echo "e2e ok"

@@ -2,6 +2,7 @@ import { resolve } from 'node:path';
 import type { Agent, TestAPI } from 'e2e';
 import type { ArrangeBrowser } from './browser.ts';
 import { inconsistencyWithRun } from './check.ts';
+import { watchCredentials, type Credentials } from './credentials.ts';
 import { designPlan, type Designer } from './design.ts';
 import type { Operations } from './operations.ts';
 import { paramValues, parseParams } from './params.ts';
@@ -72,6 +73,10 @@ function modeFromEnv(): ArrangeMode | undefined {
   return value as ArrangeMode;
 }
 
+function arrangeMode(options: ArrangeOptions | undefined): ArrangeMode {
+  return modeFromEnv() ?? options?.mode ?? (process.env.CI ? 'read-only' : 'read-write');
+}
+
 type Step = <T>(title: string, body: () => T | Promise<T>) => Promise<T>;
 
 function httpOrigin(url: string): string | undefined {
@@ -91,6 +96,8 @@ export function createArrange(deps: {
   agent: Agent;
   browser: ArrangeBrowser | undefined;
   step: Step;
+  /** From `watchCredentials`, started before the page loads. Without it no plan can use `liveHeaders`. */
+  credentials?: Credentials | undefined;
   options?: ArrangeOptions;
   /** How long a replay waits for its goal; tests shorten it. */
   goalWaitMs?: number;
@@ -98,7 +105,8 @@ export function createArrange(deps: {
   const { agent, browser, step } = deps;
   const designer = deps.options?.designer;
   const operations = deps.options?.operations ?? {};
-  const mode = modeFromEnv() ?? deps.options?.mode ?? (process.env.CI ? 'read-only' : 'read-write');
+  const { credentials } = deps;
+  const mode = arrangeMode(deps.options);
   const store = arrangeStore(resolve(process.cwd(), deps.options?.dir ?? '.e2e/arrange'));
 
   return async (instruction, options) => {
@@ -124,7 +132,7 @@ export function createArrange(deps: {
     let { failures, lastFailure } = file;
     if (plan) {
       const replayed = await step('replay plan', () =>
-        replayPlan(page, origin, plan, params, operations, deps.goalWaitMs),
+        replayPlan(page, origin, plan, params, { operations, credentials, goalWaitMs: deps.goalWaitMs }),
       );
       if (replayed.ok) {
         // Reaching the goal is the only proof of a plan, so only here does the count go back to 0.
@@ -148,7 +156,7 @@ export function createArrange(deps: {
       return result;
     }
 
-    const recorder = await startRecording(page, origin);
+    const recorder = await startRecording(page, origin, credentials);
     let result: Awaited<ReturnType<Arrange>>;
     try {
       result = await agent.act(instruction, options);
@@ -222,9 +230,14 @@ export function withArrange<Fixtures extends { readonly agent: Agent }, Worker>(
     { agent, browser }: { agent: Agent; browser: ArrangeBrowser | undefined },
     use: (value: ArrangeAgent) => Promise<void>,
   ) => {
+    // Why here and not at the first `arrange`: the token a replay needs is on
+    // requests the page makes before that call, such as the ones on load.
+    const credentials =
+      browser && arrangeMode(options) !== 'off' ? await watchCredentials(browser).catch(() => undefined) : undefined;
     const arrange = createArrange({
       agent,
       browser,
+      credentials,
       step: (title, body) => widened.step(title, body),
       ...(options && { options }),
     });

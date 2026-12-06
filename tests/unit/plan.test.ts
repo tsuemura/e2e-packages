@@ -32,6 +32,11 @@ describe('parsePlan', () => {
     expect(plan.steps[0]).toMatchObject({ method: 'POST', capture: { id: '/id' } });
   });
 
+  it('keeps the names of live headers, lower-cased', () => {
+    const plan = parsePlan({ ...valid, steps: [{ ...step, liveHeaders: ['Authorization', 'X-CSRF-Token'] }] });
+    expect(plan.steps[0]).toMatchObject({ liveHeaders: ['authorization', 'x-csrf-token'] });
+  });
+
   it.each([
     ['a non-object', 'plan'],
     ['no steps', { ...valid, steps: [] }],
@@ -49,6 +54,9 @@ describe('parsePlan', () => {
     ['an empty goal text', { ...valid, goal: { url: '/items', texts: [''] } }],
     ['a header that is not a string', { ...valid, steps: [{ ...step, headers: { a: 1 } }] }],
     ['a credential header', { ...valid, steps: [{ ...step, headers: { authorization: 'Bearer x' } }] }],
+    ['a live header that is no credential', { ...valid, steps: [{ ...step, liveHeaders: ['content-type'] }] }],
+    ['a cookie as a live header', { ...valid, steps: [{ ...step, liveHeaders: ['cookie'] }] }],
+    ['live headers that are not a list', { ...valid, steps: [{ ...step, liveHeaders: 'authorization' }] }],
     ['a capture without a pointer', { ...valid, steps: [{ ...step, capture: { id: 'id' } }] }],
     ['a body that is not JSON', { ...valid, steps: [{ ...step, body: () => 1 }] }],
     ['an operation without a name', { ...valid, steps: [{ operation: '' }] }],

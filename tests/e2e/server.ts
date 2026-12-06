@@ -6,7 +6,10 @@
 // count them, and the answer status and body of each POST to /api/items in
 // bodies.log. POST /__seed adds an item without the page; seed.ts calls it,
 // standing in for a seed script that writes to the app's store, and seeded.log
-// has one line per call.
+// has one line per call. /__reset?auth=bearer makes the API ask for a token:
+// the page then holds one, sends it as `authorization` on load and on its POST,
+// and a POST without it answers 401.
+import { randomUUID } from 'node:crypto';
 import { appendFileSync, mkdirSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { join } from 'node:path';
@@ -20,17 +23,22 @@ mkdirSync(tmp, { recursive: true });
 
 let items: string[] = [];
 let label = 'Item';
+let auth = false;
+// New on every start, as a real token is on every sign-in.
+const token = `Bearer tok-${randomUUID()}`;
 
 const escapeHtml = (text: string) => text.replace(/[&<>"']/g, (char) => `&#${char.charCodeAt(0)};`);
 
-const page = `<!doctype html>
+const page = () => `<!doctype html>
 <title>Items</title>
 <input id="name" aria-label="Item name">
 <button id="add">Add item</button>
 <script>
+  const credentials = ${auth ? JSON.stringify({ authorization: token }) : '{}'};
+  if (credentials.authorization) fetch('/api/me', { headers: credentials });
   document.getElementById('add').addEventListener('click', async () => {
     const name = document.getElementById('name').value;
-    const response = await fetch('/api/items', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(name ? { name } : {}) });
+    const response = await fetch('/api/items', { method: 'POST', headers: { 'content-type': 'application/json', ...credentials }, body: JSON.stringify(name ? { name } : {}) });
     if (response.ok) location.href = '/open/' + (await response.json()).id;
   });
 </script>`;
@@ -43,7 +51,7 @@ const server = createServer((request, response) => {
 
   if (route === 'GET /') {
     response.writeHead(200, { 'content-type': 'text/html', 'set-cookie': 'sid=secret; HttpOnly; Path=/' });
-    response.end(page);
+    response.end(page());
   } else if (request.method === 'GET' && /^\/open\/\d+$/.test(url.pathname)) {
     // A redirect on a page navigation, which the recorder must pass on.
     response.writeHead(302, { location: `/items/${url.pathname.split('/')[2]}` }).end();
@@ -52,6 +60,16 @@ const server = createServer((request, response) => {
     response.end(
       `<!doctype html><title>${label}</title><h1>${label} ${itemId}</h1><p>${escapeHtml(items[Number(itemId) - 1] ?? '')}</p>`,
     );
+  } else if (route === 'GET /api/me') {
+    response.writeHead(request.headers.authorization === token ? 200 : 401, { 'content-type': 'application/json' });
+    response.end('{}');
+  } else if (request.headers['x-e2e-arrange-live'] !== undefined) {
+    // The marker of a replayed request is for the test's own route and must not reach the app.
+    appendFileSync(bodyLog, '400 marker\n');
+    response.writeHead(400).end();
+  } else if (route === 'POST /api/items' && auth && request.headers.authorization !== token) {
+    appendFileSync(bodyLog, '401\n');
+    response.writeHead(401).end();
   } else if (route === 'POST /api/items') {
     let body = '';
     request.on('data', (chunk) => (body += chunk));
@@ -81,6 +99,7 @@ const server = createServer((request, response) => {
   } else if (route === 'POST /__reset') {
     items = [];
     label = url.searchParams.get('label') ?? 'Item';
+    auth = url.searchParams.get('auth') === 'bearer';
     response.writeHead(204).end();
   } else {
     response.writeHead(404).end();

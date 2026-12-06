@@ -23,11 +23,12 @@ export type DesignInput = {
 const promptBodyChars = 2000;
 
 function describe(exchange: Exchange) {
-  const { method, path, headers, requestBody, status, contentType, responseBody } = exchange;
+  const { method, path, headers, hiddenHeaders, requestBody, status, contentType, responseBody } = exchange;
   return {
     method,
     url: path,
     requestHeaders: headers,
+    hiddenHeaders,
     requestBody,
     status,
     responseContentType: contentType,
@@ -52,8 +53,14 @@ An operation step has this shape instead: {"operation":"<name>","input":<JSON va
   };
 }
 
+// Why only for a session-long value: the replay sends the value the page last
+// sent, and a per-request one (an idempotency key) would repeat an old request.
+const liveHeadersRule = `
+- "hiddenHeaders" names the credential headers a request carried. Their values are withheld from you. When a step's request needs one whose value stays the same for the whole session (an access token, a session-wide CSRF token), name it in that step's "liveHeaders", as in "liveHeaders":["authorization"]: the replay sends it with the value the page itself last sent. Never put such a header in "headers", and never list one whose value is made anew for each request.`;
+
 export function designPrompt(input: DesignInput): string {
   const operations = operationsPart(input.operations ?? {});
+  const liveHeaders = input.exchanges.some((exchange) => exchange.hiddenHeaders) ? liveHeadersRule : '';
   const steps = operations.intro === '' ? 'HTTP requests' : 'steps';
   return `You design a shortcut for the Arrange step of an end-to-end test.
 
@@ -69,7 +76,7 @@ ${operations.intro}Rules:
 - Requests are sent with fetch from inside the page, with the browser's cookies. Leave out requests that only read (page loads, assets) unless a later request needs a value from their response.
 - "capture" maps a name to a JSON pointer into that step's JSON response body.
 - Every URL is a path on the app's own origin, starting with a single "/".
-- The goal is checked without a model: "url" is the expected path (placeholders allowed), "texts" are strings that must all be visible on the page (placeholders allowed). Pick texts that prove the data exists and that hold on every later run.${operations.rules}
+- The goal is checked without a model: "url" is the expected path (placeholders allowed), "texts" are strings that must all be visible on the page (placeholders allowed). Pick texts that prove the data exists and that hold on every later run.${liveHeaders}${operations.rules}
 
 Answer with one JSON object and nothing else, in this shape:
 {"steps":[{"method":"POST","url":"/path","headers":{"content-type":"application/json"},"body":<JSON value or string or null>,"expectStatus":201,"capture":{"name":"/pointer"}}],"open":"/path","goal":{"url":"/path","texts":["..."]}}${operations.shape}

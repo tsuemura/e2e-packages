@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { unique, type ActResult, type Agent } from 'e2e';
 import { describe, expect, it, vi } from 'vitest';
 import type { ArrangeBrowser, InterceptedRoute } from '../../src/browser.ts';
+import { watchCredentials } from '../../src/credentials.ts';
 import { createArrange, type ArrangeMode, type Operations } from '../../src/index.ts';
 import { parseParams } from '../../src/params.ts';
 import type { Plan } from '../../src/plan.ts';
@@ -40,7 +41,10 @@ function fakeBrowser(options: {
   send?: (request: Sent) => { status: number; text: string } | Error;
 }) {
   let current = options.page;
-  let handler: Handler | undefined;
+  // Like the real browser: the route registered last sees a request first, and `fallback` hands it to the one before.
+  const routes: { pattern: RegExp; handler: Handler }[] = [];
+  /** The headers each `continue` sent on, `undefined` ones dropped. */
+  const continued: Record<string, string>[] = [];
   let reads = 0;
   const sent: Sent[] = [];
   const navigations: string[] = [];
@@ -62,11 +66,13 @@ function fakeBrowser(options: {
       if (answer instanceof Error) throw answer;
       return answer;
     }) as ArrangeBrowser['evaluate'],
-    route: async (_pattern, routeHandler) => {
-      handler = routeHandler;
+    route: async (pattern, handler) => {
+      routes.push({ pattern, handler });
     },
-    unroute: async () => {
-      handler = undefined;
+    unroute: async (pattern) => {
+      for (let at = routes.length - 1; at >= 0; at--) {
+        if (routes[at]?.pattern.source === pattern.source) routes.splice(at, 1);
+      }
     },
   };
   /** The page makes a request; resolves with what the route did to it. */
@@ -76,6 +82,8 @@ function fakeBrowser(options: {
     answer: { status?: number; contentType?: string; body?: string; headers?: Record<string, string>; postData?: string } = {},
   ) {
     const decisions: string[] = [];
+    const matching = routes.filter(({ pattern }) => pattern.test(`${origin}${path}`)).toReversed();
+    let next = 0;
     const route: InterceptedRoute = {
       request: {
         url: `${origin}${path}`,
@@ -91,21 +99,27 @@ function fakeBrowser(options: {
       fulfill: async () => {
         decisions.push('fulfill');
       },
-      continue: async () => {
+      continue: async (overrides) => {
         decisions.push('continue');
+        const headers = Object.entries(overrides?.headers ?? route.request.headers);
+        continued.push(Object.fromEntries(headers.filter((entry): entry is [string, string] => entry[1] !== undefined)));
       },
       fallback: async () => {
-        decisions.push('fallback');
+        const handler = matching[next++]?.handler;
+        if (handler) await handler(route);
+        else decisions.push('network');
       },
     };
-    if (!handler) throw new Error('no route is registered');
-    await handler(route);
+    if (matching.length === 0) throw new Error('no route is registered');
+    await route.fallback();
     return decisions;
   }
   const go = (path: string) => {
     current = `${origin}${path}`;
   };
-  return { browser, sent, navigations, pageSends, go, isRouting: () => handler !== undefined };
+  /** Whether the recorder's route is on. The credentials watcher has its own, on for the whole test. */
+  const isRouting = () => routes.some(({ pattern }) => pattern.source.includes('localhost'));
+  return { browser, sent, navigations, continued, pageSends, go, isRouting };
 }
 
 async function setup(
@@ -114,6 +128,8 @@ async function setup(
     page?: string;
     noBrowser?: boolean;
     noDesigner?: boolean;
+    /** Watch the page's credential headers, as the fixture does. */
+    watch?: boolean;
     identity?: string;
     designed?: unknown;
     operations?: Operations;
@@ -133,6 +149,7 @@ async function setup(
   const arrange = createArrange({
     agent,
     browser: options.noBrowser ? undefined : fake.browser,
+    ...(options.watch && { credentials: await watchCredentials(fake.browser) }),
     step: async (title, body) => {
       steps.push(title);
       return body();
@@ -664,6 +681,127 @@ describe('arrange with operations', () => {
 
 const keyOf = (params: Parameters<typeof parseParams>[0]) =>
   arrangeKey(origin, instruction, parseParams(params).keyInput);
+
+/** The UI run of an app whose own code adds the token to its POST. */
+const uiRunCreatesWithToken = (t: Awaited<ReturnType<typeof setup>>, token: string) =>
+  t.agent.act.mockImplementation(async () => {
+    await t.pageSends('POST', '/api/items', {
+      status: 201,
+      body: JSON.stringify({ id: 1 }),
+      headers: { 'content-type': 'application/json', authorization: token },
+      postData: JSON.stringify({ name: 'Ada' }),
+    });
+    t.go('/items/1');
+    return actResult;
+  });
+
+describe('arrange in an app that sends a token itself', () => {
+  const tokenPlan: Plan = {
+    ...plan,
+    steps: [{ ...plan.steps[0], liveHeaders: ['authorization'] } as Plan['steps'][number]],
+  };
+  const marker = 'x-e2e-arrange-live';
+  it('tells the designer the header was there, never its value, and saves a plan that names it', async () => {
+    const t = await setup({ watch: true, designed: tokenPlan });
+    uiRunCreatesWithToken(t, 'Bearer tok-1');
+
+    await t.arrange(instruction, withName('Ada'));
+
+    const prompt = t.designer.mock.calls[0]?.[0] ?? '';
+    expect(prompt).toContain('"hiddenHeaders"');
+    expect(prompt).toContain('liveHeaders');
+    expect(prompt).not.toContain('tok-1');
+    expect(await t.store.load(t.keyFor())).toEqual(newArrangeFile(origin, instruction, tokenPlan, 0));
+    expect(JSON.stringify(await t.store.load(t.keyFor()))).not.toContain('tok-1');
+  });
+
+  it('does not mention live headers to the designer when the run sent no credential header', async () => {
+    const t = await setup({ watch: true });
+    t.uiRunCreates('Ada', 1);
+
+    await t.arrange(instruction, withName('Ada'));
+
+    expect(t.designer.mock.calls[0]?.[0]).not.toContain('iveHeaders');
+  });
+
+  it('does not save a plan that leaves the token out of a request that carried one', async () => {
+    const t = await setup({ watch: true, designed: plan });
+    uiRunCreatesWithToken(t, 'Bearer tok-1');
+
+    await t.arrange(instruction, withName('Ada'));
+
+    const file = await t.store.load(t.keyFor());
+    expect(file).toMatchObject({ plan: null, failures: 1 });
+    expect(file?.lastFailure).toContain('authorization');
+  });
+
+  it('does not save a plan that takes a header the request did not carry', async () => {
+    const t = await setup({ watch: true, designed: tokenPlan });
+    t.uiRunCreates('Ada', 1);
+
+    await t.arrange(instruction, withName('Ada'));
+
+    expect(await t.store.load(t.keyFor())).toMatchObject({ plan: null, failures: 1 });
+  });
+
+  it('replays with the token the page last sent, added on the way out and never handed to the page', async () => {
+    const t = await setup({
+      watch: true,
+      textOf: (path) => (path === '/items/4' ? 'Item 4\nGrace' : ''),
+      send: () => ({ status: 201, text: '{"id":4}' }),
+    });
+    await t.store.save(t.keyFor(), newArrangeFile(origin, instruction, tokenPlan, 0));
+    // The page loads its data, and later again with a refreshed token.
+    expect(await t.pageSends('GET', '/api/me', { headers: { authorization: 'Bearer old' } })).toEqual(['network']);
+    await t.pageSends('GET', '/api/me', { headers: { authorization: 'Bearer fresh' } });
+
+    await t.arrange(instruction, withName('Grace'));
+
+    expect(t.agent.act).not.toHaveBeenCalled();
+    expect(t.sent[0]?.headers).toEqual({ 'content-type': 'application/json', [marker]: 'authorization' });
+    // The request the page then makes, as the watcher's route sees it.
+    expect(await t.pageSends('POST', '/api/items', { headers: t.sent[0]?.headers ?? {} })).toEqual(['continue']);
+    expect(t.continued).toEqual([{ 'content-type': 'application/json', authorization: 'Bearer fresh' }]);
+  });
+
+  it('falls back to the UI when the page has not sent the token yet', async () => {
+    const t = await setup({ watch: true, designed: tokenPlan });
+    await t.store.save(t.keyFor(), newArrangeFile(origin, instruction, tokenPlan, 0));
+    uiRunCreatesWithToken(t, 'Bearer tok-1');
+
+    await expect(t.arrange(instruction, withName('Ada'))).resolves.toBe(actResult);
+
+    expect(t.sent).toEqual([]);
+    expect((await t.store.load(t.keyFor()))?.lastFailure).toBe(
+      'replay: step 1 needs the header "authorization", which the page has not sent yet',
+    );
+  });
+
+  it('replays with a token it saw during the UI run of an earlier call in the same test', async () => {
+    const t = await setup({ watch: true, designed: tokenPlan, send: () => ({ status: 201, text: '{"id":1}' }) });
+    uiRunCreatesWithToken(t, 'Bearer tok-1');
+    await t.arrange(instruction, withName('Ada'));
+
+    await t.arrange(instruction, withName('Ada'));
+
+    expect(t.agent.act).toHaveBeenCalledTimes(1);
+    expect(t.sent[0]?.headers[marker]).toBe('authorization');
+  });
+
+  it('does not take a token sent to another origin', async () => {
+    const t = await setup({ watch: true, page: 'http://localhost:4000/' });
+    await t.store.save(
+      arrangeKey('http://localhost:4000', instruction, parseParams(withName('Ada').params).keyInput),
+      newArrangeFile('http://localhost:4000', instruction, tokenPlan, 0),
+    );
+    await t.pageSends('GET', '/api/me', { headers: { authorization: 'Bearer other' } });
+
+    await t.arrange(instruction, withName('Ada'));
+
+    expect(t.sent).toEqual([]);
+    expect(t.agent.act).toHaveBeenCalledTimes(1);
+  });
+});
 
 describe('the key', () => {
   it('is shared by two unique values and told apart from a plain one', () => {

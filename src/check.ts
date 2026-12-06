@@ -13,7 +13,8 @@ import {
 
 /**
  * Whether the plan, filled with this run's values, describes what the run did:
- * each request has a recorded exchange with the same method, path, and status,
+ * each request has a recorded exchange with the same method, path, and status
+ * that carried the credential headers the step asks for,
  * its captures resolve from the recorded response, and the goal holds for the
  * page the run ended on. Returns the first reason it does not, or `undefined`.
  * This is the guard against a wrong design before it is saved.
@@ -59,6 +60,15 @@ export function inconsistencyWithRun(
       used.add(exchange);
       if (exchange.status !== step.expectStatus) {
         return `step ${index + 1} expects status ${step.expectStatus}, the run saw ${exchange.status}`;
+      }
+      const absent = step.liveHeaders?.find((name) => !exchange.hiddenHeaders?.includes(name));
+      if (absent !== undefined) {
+        return `step ${index + 1} takes the header "${absent}" from the page, which the run's request did not carry`;
+      }
+      // Why only this one: a server that is sent `authorization` reads it, so a
+      // step without it would be refused. Other credential headers may be optional.
+      if (exchange.hiddenHeaders?.includes('authorization') && !step.liveHeaders?.includes('authorization')) {
+        return `step ${index + 1} leaves out the "authorization" header the run's request carried; name it in liveHeaders`;
       }
       for (const [name, pointer] of captured) {
         const value = capturePointer(parseJson(exchange.responseBody), pointer);

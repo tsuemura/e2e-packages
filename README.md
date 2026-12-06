@@ -8,7 +8,7 @@ Adds `agent.arrange(instruction, options?)` to the tests you write with [e2e](ht
 
 `arrange` is for test data: records the app creates or changes on the server, such as items in a cart, a draft post, or a changed setting. That state lives on the server, so the only way to get it again is to send requests again.
 
-It is not for signing in. A signed-in state lives in the browser, and you get it back by restoring it, not by sending the sign-in request again. Use e2e's [sessions](https://e2e.com/docs/authentication) for that: a setup test signs in once and every test restores the saved session. Sign in that way first, then call `arrange`. Its replayed requests are sent from the page, so they carry the session's cookies.
+It is not for signing in. A signed-in state lives in the browser, and you get it back by restoring it, not by sending the sign-in request again. Use e2e's [sessions](https://e2e.com/docs/authentication) for that: a setup test signs in once and every test restores the saved session. Sign in that way first, then call `arrange`. Its replayed requests are sent from the page, so they carry the session's cookies. A token the app's own code sends in a header is carried too, see [Tokens in headers](#tokens-in-headers).
 
 ## Install
 
@@ -110,6 +110,21 @@ A plan step that calls it looks like this, in place of a request:
 - **The check before saving cannot vouch for an operation.** The UI run did not use it. The check confirms that the operation is registered and that its input has a value for every placeholder, and it leaves every request and goal part that needs one of its captures to the first replay. A plan that turns out wrong costs that one failed replay.
 - A plan that names an operation you have since removed fails its replay and is redesigned.
 
+### Tokens in headers
+
+Some apps do not rely on cookies: their code adds `Authorization: Bearer …`, or a CSRF token, to each request. A request sent by a replay does not pass through that code, so `arrange` adds the header itself.
+
+- From the start of each test, `arrange` watches the requests of the test's browser and remembers, in memory, the latest value of every credential header the page sent to each origin.
+- During the UI run it records only that a request carried such a header. The designer sees its name under `hiddenHeaders`, never its value.
+- A plan step names the headers it needs: `"liveHeaders": ["authorization"]`. The plan file holds no value either.
+- A replay sends the step with a marker header. A route of the test's browser swaps the marker for the latest value on the way out. The value is not handed to the page and is in no plan, prompt, or report.
+
+Nothing is to set up. Three things follow from how it works:
+
+- **The page must have sent the header before `arrange` is called.** A page that loads its data with the token on open has. If it has not, the replay fails with `needs the header "authorization", which the page has not sent yet`, and the UI path runs.
+- **Only a value that stays the same for the session works.** A header made anew for each request, such as an idempotency key or a per-request CSRF token, would repeat an old value.
+- **Every request of the test passes through one more route**, which hands it on untouched. A replayed request skips the routes the test registered itself. With `mode: 'off'` nothing is watched.
+
 ## Options
 
 `withArrange(test, options?)`
@@ -137,7 +152,7 @@ The prompt holds:
 - every request the page made to its own origin during the UI run: method, path with query, status, content type, the request headers a page can set that carry no credentials, the request body as sent, and the start of each JSON, HTML, or text response body (cut at 2000 characters),
 - the page the run ended on: path, title, and text (cut at a limit).
 
-Sent to a third-party model, this includes anything the app showed or accepted during the run. Request bodies are not redacted: a sign-in done through `arrange` would send its password. Sign in with e2e sessions instead. `Secret` params are part of the key by name and purpose, and their values are never read. Cookies, `authorization`, and headers named like credentials (`auth`, `token`, `key`, `secret`, `session`, `csrf`, `xsrf`) are never put in the log. Requests to other origins are not recorded.
+Sent to a third-party model, this includes anything the app showed or accepted during the run. Request bodies are not redacted: a sign-in done through `arrange` would send its password. Sign in with e2e sessions instead. `Secret` params are part of the key by name and purpose, and their values are never read. Cookies are never put in the log. Of `authorization` and headers named like credentials (`auth`, `token`, `key`, `secret`, `session`, `csrf`, `xsrf`) only the name is, as `hiddenHeaders`; the value never is. Requests to other origins are not recorded.
 
 ## What is stored
 
@@ -214,7 +229,8 @@ A value that is not wrapped in `unique()` is part of the key, and a plan made wi
 - Recording ends once `act` has returned, every request still under way has been answered, and no new one has arrived for 100 ms. A request the page sends later than that is missed. A request that never ends, such as a server-sent event stream, is not recorded.
 - Binary bodies are not supported.
 - Web only. Mobile targets are not supported.
-- Sign-in belongs to e2e sessions, not to `arrange`. An API that needs an `Authorization` header or a per-request CSRF token cannot be replayed: those headers are never recorded, so the replay fails and the UI path runs.
+- Sign-in belongs to e2e sessions, not to `arrange`.
+- A credential header is replayed with the value the page last sent, see [Tokens in headers](#tokens-in-headers). One whose value changes with every request, such as a per-request CSRF token, cannot be replayed: the replay fails and the UI path runs.
 - Only requests to the page origin at the time of the call are recorded. Without `identity`, a plan is only found again on that same origin.
 - The designer's answer is not deterministic. A good plan is cached, so only the first run, and a run after a failure, depends on it.
 
