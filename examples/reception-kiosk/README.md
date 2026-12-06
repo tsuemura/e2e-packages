@@ -34,7 +34,7 @@ Each `ok` line is an assertion. Run 1 checks that the scripted executor ran, tha
 After the checks the demo prints the plan the designer made, then a summary:
 
 - the number of UI actions the scripted executor performed in run 1,
-- the duration of the arrange step in each run, read from `.e2e/report.json`: the `agent.act` step of run 1 and the `arrange (network replay)` step of later runs,
+- the duration of the arrange step in each run, read from `.e2e/report.json`: the `agent.act` step of run 1 and the `network replay` step of later runs, both inside the `arrange: <instruction>` step,
 - the duration of the design step, which is the designer model's time.
 
 These durations are one measurement with a scripted executor, not a benchmark. The scripted executor taps far faster than a model-driven agent, which waits for a model response between its actions. The time `arrange` saves with a real agent is therefore larger than the numbers printed here. That is not measured in this demo. The designer's time is paid once per plan.

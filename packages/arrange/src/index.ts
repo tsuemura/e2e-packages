@@ -94,7 +94,15 @@ export function createArrange(deps: {
 
   return async (instruction, options) => {
     if (!browser || mode === 'off') return agent.act(instruction, options);
-    const startUrl = await browser.url();
+    // Why one step around everything: the run output then names `arrange` on the
+    // line of the `agent.act` inside it, and the report keeps the browser calls
+    // made here under this step instead of among the test's own.
+    const page = browser;
+    return step(`arrange: ${instruction}`, () => run(page, instruction, options));
+  };
+
+  async function run(page: ArrangeBrowser, ...[instruction, options]: Parameters<Arrange>): ReturnType<Arrange> {
+    const startUrl = await page.url();
     const origin = httpOrigin(startUrl);
     if (!origin) return agent.act(instruction, options);
 
@@ -106,8 +114,8 @@ export function createArrange(deps: {
     const { plan } = file;
     let { failures, lastFailure } = file;
     if (plan) {
-      const replayed = await step(`arrange (network replay): ${instruction}`, () =>
-        replayPlan(browser, origin, plan, params, deps.goalWaitMs),
+      const replayed = await step('network replay', () =>
+        replayPlan(page, origin, plan, params, deps.goalWaitMs),
       );
       if (replayed.ok) {
         // Reaching the goal is the only proof of a plan, so only here does the count go back to 0.
@@ -117,7 +125,7 @@ export function createArrange(deps: {
         return replayed.result;
       }
       // The replay may have moved the page; the UI path starts where this call did.
-      await browser.goto(startUrl).catch(() => {});
+      await page.goto(startUrl).catch(() => {});
       // Nothing is written yet: if the UI run fails too, the plan stays for the next run.
       failures += 1;
       lastFailure = `replay: ${replayed.reason}`;
@@ -131,7 +139,7 @@ export function createArrange(deps: {
       return result;
     }
 
-    const recorder = await startRecording(browser, origin);
+    const recorder = await startRecording(page, origin);
     let result: Awaited<ReturnType<Arrange>>;
     try {
       result = await agent.act(instruction, options);
@@ -141,8 +149,8 @@ export function createArrange(deps: {
     }
     const exchanges = await recorder.stop();
     // The UI run already met the precondition, so nothing below may fail the test.
-    const designed = await step(`arrange (design plan): ${instruction}`, () =>
-      designFile({ browser, designer, instruction, params, startUrl, exchanges }),
+    const designed = await step('design plan', () =>
+      designFile({ browser: page, designer, instruction, params, startUrl, exchanges }),
     );
     const saved =
       'plan' in designed
@@ -150,7 +158,7 @@ export function createArrange(deps: {
         : newArrangeFile(origin, instruction, null, failures + 1, designed.reason);
     await store.save(key, saved).catch(() => {});
     return result;
-  };
+  }
 }
 
 /** A passed design, or why it failed. */

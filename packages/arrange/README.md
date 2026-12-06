@@ -23,12 +23,18 @@ It needs `e2e` `>=0.26.0 <1` and a web target (`@e2e-dev/web`) in your config. T
 1. **The UI run.** The first time, `arrange` runs `agent.act` and records every request the page makes to its own origin, with request and response bodies, and the page the run ended on (URL, title, text).
 2. **The design.** A model, the *designer*, reads that log and designs a *plan*: the smallest sequence of HTTP requests that leaves the server in the same state, the page to open afterwards, and a *goal* (the page's path and some texts it must show). Server-issued values, such as the id in `/ticket/1`, are captured from a response and used in later requests and in the page to open. Values you mark with `unique()` are placeholders. The plan is cached.
 3. **The check.** Before the plan is saved, it is checked against the run it came from, without a model: each step must match a recorded request with the same method, path, and status, its captures must resolve from the recorded response, and the goal must hold for the page the run ended on. A plan that contradicts its own run is not saved.
-4. **The replay.** Later runs send the plan's requests with `fetch` from the page, so the browser's own cookies apply. They open the plan's page and wait a few seconds for the goal. The replay shows in the report as the step `arrange (network replay): <instruction>` and resolves with `modelCalls: 0`.
+4. **The replay.** Later runs send the plan's requests with `fetch` from the page, so the browser's own cookies apply. They open the plan's page and wait a few seconds for the goal. The replay resolves with `modelCalls: 0`.
 5. **The redesign.** When a replay does not reach the goal (a different status, a request that throws, a capture that finds nothing, or a goal that never shows), `arrange` goes back to the page it started on, counts the failure in memory, and runs the UI path again, which designs a new plan. Nothing is written until the UI run has succeeded, so if it throws, the old plan stays. A passing new design is saved with the count kept, not reset.
 
 Only a replay that reaches its goal sets `failures` back to 0. A plan is proven by reaching its goal, not by passing the check, so a plan that passes the check but never reaches its goal is given up on too.
 
 A key stops designing after two failures, and `arrange` is then a plain `agent.act`; the file keeps `"plan": null`. Delete the key's file to start over. A designer that throws or answers with something that is not a plan never fails the test: the UI run already did the arranging, so that counts as a failure and the test carries on. `lastFailure` says why.
+
+### In the run output and the report
+
+Each call is one step, `arrange: <instruction>`, with what it did inside: `network replay`, the `agent.act` of a UI run, and `design plan`. e2e's run output lists agent steps and the steps around them, so a UI run prints as `arrange: … > agent.act "…"`. A replay that reaches its goal prints no line, as any passed `test.step` without an agent step inside; it is in `.e2e/report.json`.
+
+e2e's token and cost totals count the agent only. The designer is your own function, so its call is not in them. A UI run resolves with the result of its `agent.act` as it is, so `modelCalls` there does not count the designer either. The `design plan` step in the report says that a design ran and how long it took.
 
 `arrange` calls `agent.act` unchanged when the page has no http(s) origin yet (call `app.open` first), when `mode` is `off`, or when the fixture has no browser. With no `designer` it still replays the plans it finds and never designs one; a plan then survives one failed replay and is dropped at the second.
 

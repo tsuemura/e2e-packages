@@ -180,7 +180,7 @@ describe('arrange without a plan', () => {
     expect(prompt).toContain('Item 1');
     expect(prompt).not.toContain('sid=secret');
     expect(t.isRouting()).toBe(false);
-    expect(t.steps).toEqual([`arrange (design plan): ${instruction}`]);
+    expect(t.steps).toEqual([`arrange: ${instruction}`, 'design plan']);
   });
 
   it('records every method and hands each request on to the network', async () => {
@@ -311,7 +311,7 @@ describe('arrange with a cached plan', () => {
     expect(t.agent.act).not.toHaveBeenCalled();
     expect(t.designer).not.toHaveBeenCalled();
     expect(result).toMatchObject({ modelCalls: 0, actions: 0 });
-    expect(t.steps).toEqual([`arrange (network replay): ${instruction}`]);
+    expect(t.steps).toEqual([`arrange: ${instruction}`, 'network replay']);
   });
 
   it('waits for a page that renders late', async () => {

@@ -74,11 +74,12 @@ function topSteps() {
   const report = JSON.parse(readFileSync(reportFile, 'utf8')) as {
     run: { results: { attempts: { steps: ReportStep[] }[] }[] };
   };
-  const steps = (report.run.results[0]?.attempts[0]?.steps ?? []).filter((step) => step.parent === undefined);
+  // `arrange` is one step, and what it did is the steps inside it.
+  const steps = report.run.results[0]?.attempts[0]?.steps ?? [];
   return {
     act: steps.find((step) => step.api === 'agent.act'),
-    design: steps.find((step) => step.label.startsWith('arrange (design plan)')),
-    replay: steps.find((step) => step.label.startsWith('arrange (network replay)')),
+    design: steps.find((step) => step.label === 'design plan'),
+    replay: steps.find((step) => step.label === 'network replay'),
   };
 }
 
