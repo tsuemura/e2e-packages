@@ -1,27 +1,70 @@
 {
-  "name": "e2e-packages",
-  "private": true,
+  "name": "e2e-arrange",
+  "version": "0.1.0",
+  "description": "Adds agent.arrange to e2e tests. It meets a test precondition through the UI once, has a model design a short HTTP procedure and a goal from that run's network log and end page, and replays the procedure on later runs.",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/tsuemura/e2e-arrange.git"
+  },
+  "homepage": "https://github.com/tsuemura/e2e-arrange#readme",
+  "bugs": "https://github.com/tsuemura/e2e-arrange/issues",
   "type": "module",
   "packageManager": "pnpm@12.3.4",
-  "engines": {
-    "node": ">=24"
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./ai": {
+      "types": "./dist/ai.d.ts",
+      "default": "./dist/ai.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "publishConfig": {
+    "access": "public"
   },
   "scripts": {
-    "build": "pnpm -r run build",
-    "typecheck": "pnpm -r run typecheck",
-    "test": "pnpm -r run test && node --test \"scripts/**/*.test.ts\"",
+    "build": "node -e \"require('node:fs').rmSync('dist',{recursive:true,force:true})\" && tsc --project tsconfig.build.json",
+    "typecheck": "tsc --noEmit && pnpm --filter \"./examples/*\" run typecheck",
+    "test": "vitest run",
+    "test:e2e": "sh tests/e2e/run.sh",
     "lint": "oxlint --no-error-on-unmatched-pattern",
     "check": "pnpm lint && pnpm typecheck && pnpm build && pnpm test",
-    "new": "node scripts/new-package.ts",
     "changeset": "changeset",
     "version-packages": "changeset version",
-    "release": "pnpm build && changeset publish"
+    "release": "pnpm check && changeset publish"
+  },
+  "peerDependencies": {
+    "e2e": ">=0.26.0 <1",
+    "ai": ">=7 <8"
   },
   "devDependencies": {
     "@changesets/cli": "3.1.0",
+    "@e2e-dev/web": "0.17.2",
     "@types/node": "26.6.11",
+    "ai": "7.1.1",
+    "e2e": "0.26.1",
     "oxlint": "1.96.0",
     "typescript": "7.0.2",
     "vitest": "5.1.2"
+  },
+  "keywords": [
+    "e2e",
+    "e2e-package",
+    "agent",
+    "arrange",
+    "act",
+    "testing",
+    "ai-testing",
+    "plan"
+  ],
+  "peerDependenciesMeta": {
+    "ai": {
+      "optional": true
+    }
   }
 }

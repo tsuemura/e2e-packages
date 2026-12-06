@@ -1,5 +1,6 @@
 packages:
-  - packages/*
+  # The package is the repo root. Naming it here lets changesets version and publish it.
+  - .
   - examples/*
 
 # pnpm 12 refuses versions published less than a day ago by default. Exact pins

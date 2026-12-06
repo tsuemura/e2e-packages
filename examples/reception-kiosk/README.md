@@ -1,6 +1,6 @@
 # Reception kiosk
 
-A demo of what `agent.arrange` from [`e2e-arrange`](../../packages/arrange) is good at: test data that takes many UI operations to enter but ends in one HTTP request, on a page whose URL holds a server-issued number.
+A demo of what `agent.arrange` from [`e2e-arrange`](../..) is good at: test data that takes many UI operations to enter but ends in one HTTP request, on a page whose URL holds a server-issued number.
 
 The app is a hospital reception kiosk, a touch panel with no physical keyboard. A patient checks in by tapping a name on an on-screen keyboard, eight digits on a keypad, and four questionnaire screens with 20, 20, 6, and 12 choices. The last screen sends one `POST /api/receptions`, which answers `201 {"number": n}`. The page then goes to `/ticket/<n>`, which shows the reception number, the patient's name, and a department the server picked from the main symptom.
 

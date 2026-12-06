@@ -131,9 +131,18 @@ importers:
       '@changesets/cli':
         specifier: 3.1.0
         version: 3.1.0
+      '@e2e-dev/web':
+        specifier: 0.17.2
+        version: 0.17.2(@e2e-dev/core@0.26.1(ai@7.1.1(zod@4.6.7)))(e2e@0.26.1(ai@7.1.1(zod@4.6.7)))
       '@types/node':
         specifier: 26.6.11
         version: 26.6.11
+      ai:
+        specifier: 7.1.1
+        version: 7.1.1(zod@4.6.7)
+      e2e:
+        specifier: 0.26.1
+        version: 0.26.1(ai@7.1.1(zod@4.6.7))
       oxlint:
         specifier: 1.96.0
         version: 1.96.0
@@ -148,7 +157,7 @@ importers:
     dependencies:
       e2e-arrange:
         specifier: workspace:*
-        version: link:../../packages/arrange
+        version: link:../..
     devDependencies:
       '@e2e-dev/web':
         specifier: 0.17.2
@@ -165,27 +174,6 @@ importers:
       typescript:
         specifier: 7.0.2
         version: 7.0.2
-
-  packages/arrange:
-    devDependencies:
-      '@e2e-dev/web':
-        specifier: 0.17.2
-        version: 0.17.2(@e2e-dev/core@0.26.1(ai@7.1.1(zod@4.6.7)))(e2e@0.26.1(ai@7.1.1(zod@4.6.7)))
-      '@types/node':
-        specifier: 26.6.11
-        version: 26.6.11
-      ai:
-        specifier: 7.1.1
-        version: 7.1.1(zod@4.6.7)
-      e2e:
-        specifier: 0.26.1
-        version: 0.26.1(ai@7.1.1(zod@4.6.7))
-      typescript:
-        specifier: 7.0.2
-        version: 7.0.2
-      vitest:
-        specifier: 5.1.2
-        version: 5.1.2(@types/node@26.6.11)(vite@8.4.1(@types/node@26.6.11)(yaml@2.9.1))
 
 packages:
 
